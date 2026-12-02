@@ -1,0 +1,246 @@
+/* MoonPro & Moon Studio — Coherent Micro-Animations & Transitions */
+
+:root {
+  --mp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mp-dur-fast: 150ms;
+  --mp-dur-med: 240ms;
+  --mp-dur-slow: 340ms;
+}
+
+@keyframes mpFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mpFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mpModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mpDrawerSlideLeft {
+  from {
+    opacity: 0.4;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes mpChipPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes mpPulseDot {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes mpProgressSheen {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.mp-view-enter {
+  animation: mpFadeSlideUp var(--mp-dur-med) var(--mp-ease) both;
+}
+
+.mp-tab-enter {
+  animation: mpFadeIn var(--mp-dur-fast) var(--mp-ease) both;
+}
+
+.mp-modal-enter {
+  animation: mpModalIn var(--mp-dur-med) var(--mp-ease) both;
+}
+
+.mp-backdrop-enter {
+  animation: mpFadeIn var(--mp-dur-fast) var(--mp-ease) both;
+}
+
+.mp-drawer-enter {
+  animation: mpDrawerSlideLeft var(--mp-dur-med) var(--mp-ease) both;
+}
+
+.mp-msg-enter {
+  animation: mpFadeSlideUp var(--mp-dur-med) var(--mp-ease) both;
+}
+
+.mp-panel-enter {
+  animation: mpFadeSlideUp var(--mp-dur-fast) var(--mp-ease) both;
+}
+
+.mp-alert-enter {
+  animation: mpFadeSlideUp var(--mp-dur-fast) var(--mp-ease) both;
+}
+
+.mp-chip-enter {
+  animation: mpChipPop var(--mp-dur-fast) var(--mp-ease) both;
+}
+
+.mp-hero-stagger-1 {
+  animation: mpFadeSlideUp var(--mp-dur-slow) var(--mp-ease) both;
+}
+
+.mp-hero-stagger-2 {
+  animation: mpFadeSlideUp var(--mp-dur-slow) var(--mp-ease) 70ms both;
+}
+
+.mp-hero-card-enter {
+  animation: mpFadeSlideUp var(--mp-dur-slow) var(--mp-ease) 110ms both;
+}
+
+.mp-interactive-btn {
+  transition:
+    background-color var(--mp-dur-fast) var(--mp-ease),
+    border-color var(--mp-dur-fast) var(--mp-ease),
+    color var(--mp-dur-fast) var(--mp-ease),
+    transform 120ms var(--mp-ease),
+    box-shadow var(--mp-dur-fast) var(--mp-ease);
+}
+
+.mp-interactive-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.mp-interactive-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.mp-card-hover {
+  transition:
+    border-color var(--mp-dur-med) var(--mp-ease),
+    transform var(--mp-dur-med) var(--mp-ease),
+    box-shadow var(--mp-dur-med) var(--mp-ease);
+}
+
+.mp-card-hover:hover {
+  border-color: rgba(59, 130, 246, 0.42);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.85);
+}
+
+.mp-composer-shell {
+  transition:
+    border-color var(--mp-dur-fast) var(--mp-ease),
+    box-shadow var(--mp-dur-fast) var(--mp-ease);
+}
+
+.mp-composer-shell:focus-within {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+}
+
+.mp-status-dot-pulse {
+  animation: mpPulseDot 1.6s ease-in-out infinite;
+}
+
+@keyframes mpThinkingDot {
+  0%, 80%, 100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.mp-thinking-dots span {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: #60a5fa;
+  animation: mpThinkingDot 1.2s ease-in-out infinite;
+}
+
+.mp-thinking-dots span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.mp-thinking-dots span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+.mp-progress-fill {
+  transition: width 300ms var(--mp-ease);
+  background-image: linear-gradient(
+    90deg,
+    rgba(59, 130, 246, 1) 0%,
+    rgba(96, 165, 250, 1) 50%,
+    rgba(59, 130, 246, 1) 100%
+  );
+  background-size: 200% 100%;
+}
+
+.mp-progress-fill.mp-progress-active {
+  animation: mpProgressSheen 1.8s linear infinite;
+}
+
+/* Scroll reveal helper — progressive enhancement with no invisible-lock risk */
+.mp-reveal {
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity var(--mp-dur-slow) var(--mp-ease),
+    transform var(--mp-dur-slow) var(--mp-ease);
+}
+
+.mp-reveal.mp-revealed {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .mp-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

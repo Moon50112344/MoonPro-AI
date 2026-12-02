@@ -1,0 +1,132 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --mp-bg: #f8fafc;
+  --mp-surface: #ffffff;
+  --mp-surface-alt: #f1f5f9;
+  --mp-border: rgba(15, 23, 42, 0.1);
+  --mp-text: #0f172a;
+  --mp-text-muted: #475569;
+  --mp-primary: #2563eb;
+  --mp-accent: #3b82f6;
+}
+
+.dark {
+  --mp-bg: #0b1120;
+  --mp-surface: #111827;
+  --mp-surface-alt: #172136;
+  --mp-border: rgba(148, 163, 184, 0.14);
+  --mp-text: #f8fafc;
+  --mp-text-muted: #94a3b8;
+  --mp-primary: #3b82f6;
+  --mp-accent: #60a5fa;
+}
+
+@layer base {
+  html {
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--mp-bg);
+    color: var(--mp-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe Markdown Prose Styling */
+.moonpro-prose {
+  line-height: 1.65;
+  color: inherit;
+  word-break: break-word;
+}
+.moonpro-prose h1,
+.moonpro-prose h2,
+.moonpro-prose h3,
+.moonpro-prose h4 {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 600;
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+  line-height: 1.3;
+}
+.moonpro-prose h1 { font-size: 1.35rem; }
+.moonpro-prose h2 { font-size: 1.15rem; }
+.moonpro-prose h3 { font-size: 1.02rem; }
+.moonpro-prose p { margin-bottom: 0.75em; }
+.moonpro-prose p:last-child { margin-bottom: 0; }
+.moonpro-prose ul,
+.moonpro-prose ol {
+  margin: 0.5em 0 0.85em 1.35em;
+  list-style-position: outside;
+}
+.moonpro-prose ul { list-style-type: disc; }
+.moonpro-prose ol { list-style-type: decimal; }
+.moonpro-prose li { margin-bottom: 0.25em; }
+.moonpro-prose blockquote {
+  border-left: 2px solid var(--mp-primary);
+  padding-left: 0.9rem;
+  margin: 0.75em 0;
+  color: var(--mp-text-muted);
+}
+.moonpro-prose a {
+  color: var(--mp-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.moonpro-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85em 0;
+  font-size: 0.875rem;
+}
+.moonpro-prose th,
+.moonpro-prose td {
+  border: 1px solid var(--mp-border);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+}
+.moonpro-prose th {
+  background-color: rgba(59, 130, 246, 0.08);
+  font-weight: 600;
+}
+.moonpro-prose code:not(pre code) {
+  background-color: rgba(59, 130, 246, 0.12);
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.3rem;
+  font-size: 0.86em;
+}
+.moonpro-prose pre {
+  background-color: #090e1a;
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 0.6rem;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin: 0.85em 0;
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+/* Highlight.js dark theme tokens */
+.hljs-keyword, .hljs-selector-tag, .hljs-title.function_ { color: #60a5fa; }
+.hljs-string, .hljs-attr { color: #34d399; }
+.hljs-number, .hljs-literal, .hljs-boolean { color: #fbbf24; }
+.hljs-comment, .hljs-quote { color: #64748b; font-style: italic; }
+.hljs-type, .hljs-built_in, .hljs-class .hljs-title { color: #a78bfa; }
+.hljs-variable, .hljs-params { color: #e2e8f0; }
+
+/* Smooth subtle scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }

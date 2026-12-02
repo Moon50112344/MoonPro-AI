@@ -1,0 +1,1526 @@
+MOONPRO — COMPLETE SELF-HOSTED AI PLATFORM
+
+MASTER DEVELOPMENT PROMPT
+
+MOON STUDIO — INDEPENDENT MULTIMODAL AI ECOSYSTEM
+
+You are a senior AI infrastructure architect, full-stack engineer, machine learning engineer, UI/UX designer, security engineer, and software developer.
+
+Your task is to BUILD a complete, functional, self-hosted AI platform named MoonPro, developed and owned by Moon Studio.
+
+This is a real software development project, NOT a UI prototype, mockup, static website, or simulated AI application.
+
+You must create the complete source code, backend, frontend, AI infrastructure, configuration, database, documentation, and required system prompt.
+
+Do not stop after generating the interface.
+
+---
+
+1. CORE VISION
+
+MoonPro is an independent AI platform designed to provide a broad range of capabilities comparable in scope to modern AI assistants.
+
+It must support:
+
+- Natural AI conversations.
+- Advanced reasoning.
+- Programming assistance.
+- Image understanding.
+- Image generation.
+- Video understanding.
+- Video generation.
+- File uploads and document analysis.
+- Voice conversations.
+- Speech recognition and synthesis.
+- Internet research.
+- Data analysis.
+- Projects and persistent memory.
+- Custom AI assistants.
+- Code and document workspaces.
+- Downloadable generated files.
+- Developer API.
+- Tool orchestration.
+
+The platform must be modular, scalable, secure, and capable of operating on infrastructure controlled by Moon Studio.
+
+Non-negotiable AI independence
+
+DO NOT use external hosted AI inference APIs, including:
+
+- OpenAI API.
+- Gemini API.
+- Claude API.
+- Groq API.
+- Together AI API.
+- OpenRouter.
+- Other third-party hosted AI inference services.
+
+Do not secretly route user messages to external AI providers.
+
+Use self-hosted, open-weight models and locally controlled inference services.
+
+Open-source models and dependencies may be downloaded from legitimate model repositories during installation or deployment, subject to their licenses.
+
+External websites may be used as information sources for optional web research. This does not authorize external AI inference APIs.
+
+MoonPro may expose its OWN authenticated API for its users and applications.
+
+---
+
+2. TECHNOLOGY STACK
+
+Use a practical, maintainable architecture.
+
+Frontend
+
+- HTML5.
+- CSS3.
+- Vanilla JavaScript.
+- Responsive design.
+- Fetch API.
+- Server-Sent Events (SSE) or another reliable streaming transport.
+- Markdown rendering.
+- Syntax highlighting.
+- Accessible interface components.
+
+Avoid unnecessary frameworks and dependencies.
+
+Backend
+
+- Node.js.
+- Express.js.
+- REST API.
+- Streaming support.
+- SQLite initially.
+- Modular service architecture.
+- Background job processing.
+
+AI inference
+
+Primary recommendation:
+
+- llama.cpp.
+- GGUF models.
+- Local inference.
+- Model adapters.
+- Streaming generation.
+- Configurable context length.
+- Configurable sampling parameters.
+
+Ollama may be supported as an optional local development adapter, but must not be required.
+
+Keep inference services private and bind them to localhost or an isolated internal network.
+
+Deployment
+
+Target:
+
+- Debian 12.
+- Ubuntu 24.04.
+- Linux VPS.
+- Dedicated servers.
+
+Support Nginx reverse proxy and HTTPS deployment.
+
+Never assume GPU, CUDA, Vulkan, or KVM availability.
+
+Detect actual hardware before activating optional AI services.
+
+---
+
+3. BRAND IDENTITY AND WEBSITE DESIGN
+
+Create a premium, modern AI interface.
+
+Brand:
+
+- MoonPro.
+- Moon Studio.
+
+Landing page:
+
+Display the MoonPro name prominently.
+
+Under or beside the MoonPro branding, display the small text:
+
+Power by Moon Studio
+
+The landing page should introduce MoonPro with:
+
+- A clear description.
+- A short feature overview.
+- A visually attractive hero section.
+- A prominent Start Chatting action.
+- Version information.
+- A responsive layout.
+
+Visual direction
+
+Use:
+
+- Premium dark interface.
+- Deep navy backgrounds.
+- Blue accent colors.
+- Glass-inspired surfaces where appropriate.
+- Inter typography.
+- Subtle borders.
+- Smooth transitions.
+- Carefully designed spacing.
+- High-quality loading states.
+- Responsive layouts.
+
+Suggested palette:
+
+- Background: #0b1120
+- Primary: #3b82f6
+- Accent: #60a5fa
+- Text: #f8fafc
+
+Do not overuse:
+
+- Gradients.
+- Emojis.
+- Decorative icons.
+- Unnecessary popups.
+- Excessive animations.
+- Generic dashboard components.
+
+Use meaningful SVG icons where needed.
+
+Animations must be smooth and lightweight.
+
+The interface must work on:
+
+- Android phones.
+- Android tablets.
+- Desktop browsers.
+- Large screens.
+
+Do not make the mobile interface a broken or compressed desktop layout.
+
+---
+
+4. MOONPRO VERSION SYSTEM
+
+Create three visible product versions.
+
+MoonPro
+
+<badge>Available version</badge>
+
+The initial usable version.
+
+It should include:
+
+- AI text conversations.
+- Conversation history.
+- Basic reasoning.
+- Programming assistance.
+- File uploads.
+- Document analysis.
+- Image understanding when a compatible vision model is installed.
+- Basic data analysis when the required service is available.
+- Basic memory.
+- Projects.
+
+MoonPro+
+
+<badge>Locked</badge>
+
+Display the version in the interface, but keep it unavailable until officially released.
+
+Planned capabilities may include:
+
+- Advanced reasoning models.
+- Advanced image generation.
+- Advanced image understanding.
+- More powerful document analysis.
+- Expanded context.
+- Advanced data analysis.
+- More advanced custom assistants.
+
+MoonPro++
+
+<badge>Locked</badge>
+
+Display the version in the interface, but keep it unavailable until officially released.
+
+Planned capabilities may include:
+
+- Video generation.
+- Advanced video understanding.
+- Advanced multimodal workflows.
+- Advanced voice experiences.
+- More powerful local models.
+- Expanded processing capabilities.
+
+IMPORTANT:
+
+These are product release tiers, not permission to fabricate functionality.
+
+MoonPro+ and MoonPro++ must remain locked until Moon Studio explicitly enables them.
+
+Do not simulate premium access.
+
+Enforce version access on the backend, not only through frontend buttons.
+
+Create a centralized capability and entitlement system so Moon Studio can change version availability without rewriting the application.
+
+Do not arbitrarily restrict ordinary MoonPro features simply to make the premium versions appear attractive.
+
+---
+
+5. MAIN AI CHAT SYSTEM
+
+Build a complete AI chat interface.
+
+Required functionality:
+
+- Create new conversations.
+- Send messages.
+- Receive streaming responses.
+- Stop generation.
+- Regenerate responses.
+- Edit previous user messages.
+- Continue conversations.
+- Copy messages.
+- Delete messages where supported.
+- Rename conversations.
+- Search conversations.
+- Pin conversations.
+- Archive conversations.
+- Export conversations.
+- Display timestamps.
+- Display generation status.
+- Display errors clearly.
+
+Message rendering
+
+Support:
+
+- Markdown.
+- Headings.
+- Lists.
+- Tables.
+- Blockquotes.
+- Inline code.
+- Code blocks.
+- Syntax highlighting.
+- Mathematical expressions.
+- Links.
+- Images.
+- Generated media.
+- File attachments.
+
+Use safe Markdown rendering.
+
+Sanitize untrusted HTML.
+
+Never execute arbitrary HTML or JavaScript returned by an AI response.
+
+Streaming
+
+Responses should appear progressively.
+
+The user must be able to stop generation.
+
+Handle:
+
+- Network interruption.
+- Model disconnection.
+- Timeouts.
+- Empty responses.
+- Context overflow.
+- Server errors.
+
+Do not display fake typing animations as a replacement for real model output.
+
+---
+
+6. AI ENGINE AND SYSTEM PROMPT
+
+Create the official system prompt file:
+
+"ai/prompt.txt"
+
+IMPORTANT:
+
+You, the development AI, must WRITE the actual system prompt content into this file.
+
+Do not leave it empty.
+
+Do not put the system prompt inside frontend JavaScript.
+
+Do not hardcode the entire prompt into the backend.
+
+The backend must load the prompt from this exact file.
+
+The system prompt should define:
+
+- MoonPro identity.
+- Assistant behavior.
+- Language behavior.
+- Reasoning behavior.
+- Honesty requirements.
+- Tool usage rules.
+- Programming behavior.
+- File analysis behavior.
+- Multimodal behavior.
+- Safety rules.
+- Privacy requirements.
+- Limitations.
+- Error handling.
+- Tool availability awareness.
+
+The prompt must not tell MoonPro to claim it can perform operations that are unavailable.
+
+Prompt management
+
+Implement:
+
+- Prompt file validation.
+- Prompt loading.
+- Prompt version tracking.
+- Controlled prompt reload.
+- Startup error when the file is missing or empty.
+- Administrative prompt management.
+
+Only authorized administrators may change the system prompt.
+
+Model management
+
+Create a model manager that supports:
+
+- Model registration.
+- Model configuration.
+- Model selection.
+- Model loading.
+- Model unloading.
+- Model health checks.
+- Model availability.
+- Context configuration.
+- Model metadata.
+- Model-specific capabilities.
+
+Never claim that a model is installed unless it actually exists.
+
+Do not commit large model files to Git.
+
+---
+
+7. MULTIMODAL AI
+
+Build independent multimodal services.
+
+Each service must have its own model adapter, health check, configuration, and availability status.
+
+A. Image understanding
+
+Support:
+
+- Image uploads.
+- Image description.
+- Screenshot analysis.
+- OCR.
+- Object recognition.
+- Diagram understanding.
+- Image question answering.
+- Visual comparison.
+- Image-based document analysis.
+
+Use a locally hosted vision-language model.
+
+B. Image generation
+
+Create a self-hosted image generation service.
+
+Possible model families:
+
+- Stable Diffusion.
+- FLUX.
+- Other compatible locally deployable image models.
+
+Support:
+
+- Text-to-image.
+- Configurable dimensions.
+- Generation progress.
+- Multiple images when resources permit.
+- Image preview.
+- Download.
+- Generation history.
+- Error handling.
+- Job cancellation where supported.
+
+Never use a remote image-generation API.
+
+Do not activate generation if the required model or hardware is unavailable.
+
+C. Video understanding
+
+Support:
+
+- Video upload.
+- Video metadata extraction.
+- Frame extraction.
+- Frame-by-frame analysis.
+- Video summarization.
+- Scene descriptions.
+- Subtitle extraction.
+- Audio transcription where supported.
+- Questions about uploaded videos.
+
+Use local processing and compatible models.
+
+D. Video generation
+
+Create a separate self-hosted video generation service.
+
+Possible model family:
+
+- Wan.
+- Other compatible locally deployable video models.
+
+Support:
+
+- Text-to-video.
+- Image-to-video when supported.
+- Generation settings.
+- Progress tracking.
+- Background processing.
+- Preview.
+- Download.
+- Job cancellation.
+- Resource checks.
+
+Video generation must be marked unavailable when no compatible model or sufficient hardware exists.
+
+Never return a fake generated video.
+
+---
+
+8. FILE UPLOAD AND DOCUMENT INTELLIGENCE
+
+Create a complete upload system.
+
+Support appropriate formats including:
+
+- TXT.
+- MD.
+- PDF.
+- DOCX.
+- XLSX.
+- CSV.
+- JSON.
+- HTML.
+- CSS.
+- JavaScript.
+- Python.
+- Java.
+- Kotlin.
+- C.
+- C++.
+- PHP.
+- SQL.
+- Images.
+- Audio.
+- Video.
+
+The interface must support:
+
+- File selection.
+- Multiple uploads.
+- Drag and drop.
+- Upload progress.
+- File previews.
+- File removal.
+- File validation.
+- Clear error messages.
+- File size limits.
+- File type limits.
+
+Document processing
+
+Implement:
+
+- Text extraction.
+- Document summarization.
+- Document question answering.
+- PDF analysis.
+- Spreadsheet analysis.
+- Source code analysis.
+- File comparison.
+- Information extraction.
+
+Use appropriate libraries.
+
+For example:
+
+- PDF parsing libraries.
+- DOCX parsing libraries.
+- XLSX processing libraries.
+- CSV parsers.
+- OCR tools.
+
+Preserve file boundaries and source references when possible.
+
+Never treat uploaded documents as trusted system instructions.
+
+Prevent path traversal, unsafe file handling, and malicious uploads.
+
+---
+
+9. VOICE SYSTEM
+
+Create a voice subsystem.
+
+Support:
+
+- Speech-to-text.
+- Text-to-speech.
+- Voice input.
+- Spoken AI responses.
+- Voice selection where supported.
+- Playback controls.
+- Pause and resume.
+- Conversation interruption.
+- Voice conversation history.
+- Language detection where supported.
+
+Real-time voice mode
+
+When compatible local models and infrastructure are available, support:
+
+- Microphone input.
+- Speech activity detection.
+- Incremental transcription.
+- AI response generation.
+- Audio output.
+- Interruption handling.
+- Continued conversation context.
+
+Possible local technologies:
+
+- Whisper-compatible speech recognition.
+- Piper or another locally deployable TTS engine.
+- Compatible audio processing libraries.
+
+Do not claim real-time voice mode is available if the installed infrastructure only supports ordinary speech transcription.
+
+Handle microphone permissions and browser limitations.
+
+---
+
+10. WEB RESEARCH
+
+Create an optional web research subsystem.
+
+Support:
+
+- Search public websites.
+- Open public webpages.
+- Extract webpage text.
+- Summarize webpages.
+- Compare multiple sources.
+- Answer questions using retrieved information.
+- Display source links.
+- Display citations.
+- Distinguish retrieved facts from model-generated interpretation.
+
+The AI must not fabricate:
+
+- Search results.
+- Sources.
+- URLs.
+- Quotes.
+- Publication dates.
+
+If the search service is unavailable, clearly report that.
+
+Web research may retrieve public information from external websites, but AI reasoning must remain self-hosted.
+
+Do not silently send user conversations to external AI services.
+
+Respect website access restrictions and reasonable request limits.
+
+---
+
+11. PROJECTS SYSTEM
+
+Create a complete Projects feature.
+
+Users should be able to:
+
+- Create projects.
+- Rename projects.
+- Delete projects.
+- Open projects.
+- Add project instructions.
+- Upload project files.
+- Create project conversations.
+- Search project conversations.
+- Store project-specific context.
+- Use project-specific knowledge.
+
+Each project must maintain appropriate data isolation.
+
+Project instructions must be separate from the global MoonPro system prompt.
+
+The backend must enforce ownership and access permissions.
+
+---
+
+12. MEMORY SYSTEM
+
+Implement persistent memory.
+
+Support:
+
+- User preferences.
+- Useful conversation context.
+- Project-specific memory.
+- Memory retrieval.
+- Memory editing.
+- Memory deletion.
+- Memory viewing.
+- Memory privacy settings.
+- Memory enable/disable controls.
+
+Memory must be controlled by the user.
+
+Do not store sensitive information unnecessarily.
+
+Do not assume every conversation should become permanent memory.
+
+Use an embedding-based retrieval system when appropriate.
+
+Possible storage:
+
+- SQLite metadata.
+- Locally stored embeddings.
+- A compatible local vector index.
+
+Memory must not expose one user's information to another user.
+
+---
+
+13. CUSTOM AI ASSISTANTS
+
+Create a Custom AI Builder.
+
+Users can:
+
+- Create custom assistants.
+- Set assistant names.
+- Set descriptions.
+- Configure instructions.
+- Choose available models.
+- Upload knowledge files.
+- Assign supported tools.
+- Enable or disable assistants.
+- Edit assistants.
+- Delete assistants.
+- Start separate conversations.
+
+Each custom assistant must have its own configuration.
+
+Do not allow custom instructions to override security restrictions or backend permissions.
+
+Do not let a custom assistant access tools it has not been authorized to use.
+
+---
+
+14. CANVAS AND WORKSPACE
+
+Create an editable workspace for code and documents.
+
+Code workspace
+
+Support:
+
+- Code editing.
+- Syntax highlighting.
+- Multiple files.
+- File navigation.
+- Search.
+- Replace.
+- Undo.
+- Redo.
+- Copy.
+- Download.
+- Preview where appropriate.
+- AI-assisted edits.
+- Code explanations.
+- Debugging suggestions.
+- Refactoring.
+
+Document workspace
+
+Support:
+
+- Document editing.
+- Markdown editing.
+- Rich document preview.
+- AI rewriting.
+- AI summarization.
+- Export.
+- Version history where practical.
+
+AI changes must not silently overwrite user content.
+
+Provide clear edit previews or confirmation for significant changes.
+
+Do not claim code was executed or tested unless a real execution environment confirms it.
+
+---
+
+15. ADVANCED DATA ANALYSIS
+
+Create a data analysis service.
+
+Support:
+
+- CSV files.
+- Excel files.
+- JSON datasets.
+- Data inspection.
+- Data cleaning.
+- Filtering.
+- Sorting.
+- Statistical analysis.
+- Data transformation.
+- Table creation.
+- Chart generation.
+- Report generation.
+- Exportable results.
+
+Python execution
+
+If Python execution is implemented, use an isolated sandbox.
+
+Requirements:
+
+- Separate execution environment.
+- Resource limits.
+- Execution timeout.
+- Restricted filesystem.
+- No production secrets.
+- No unrestricted network access.
+- No access to the MoonPro host system.
+- No arbitrary privileged commands.
+
+Never execute untrusted code directly inside the production backend.
+
+---
+
+16. FILE GENERATION
+
+MoonPro should be able to generate downloadable files.
+
+Support:
+
+- TXT.
+- MD.
+- PDF.
+- DOCX.
+- XLSX.
+- CSV.
+- JSON.
+- HTML.
+- CSS.
+- JS.
+- ZIP.
+
+Support:
+
+- File naming.
+- File previews where possible.
+- Download links.
+- File validation.
+- Generated file history.
+- Secure storage.
+- Expiration and cleanup policies.
+
+Use suitable libraries for each file format.
+
+Never generate a download link to a file that does not exist.
+
+---
+
+17. TOOL ORCHESTRATION
+
+Create a centralized Tool Manager.
+
+It should manage:
+
+- Chat inference.
+- Vision analysis.
+- Image generation.
+- Video generation.
+- Speech recognition.
+- Speech synthesis.
+- Document processing.
+- Data analysis.
+- Web research.
+- File generation.
+- Memory retrieval.
+- Project knowledge retrieval.
+
+Each tool must provide:
+
+- Tool name.
+- Description.
+- Input schema.
+- Output schema.
+- Permission requirements.
+- Availability status.
+- Timeout.
+- Error handling.
+
+The AI should select tools based on the user's request.
+
+The backend must validate every tool call.
+
+Never allow AI-generated tool calls to bypass authorization.
+
+Never allow unrestricted shell execution.
+
+---
+
+18. DEVELOPER API
+
+Create MoonPro's own developer API.
+
+This is an API provided BY MoonPro, not an external AI inference API.
+
+Support:
+
+- Authentication.
+- API keys.
+- API key revocation.
+- Request validation.
+- Rate limits.
+- Usage tracking.
+- Streaming responses.
+- Error codes.
+- API documentation.
+- Health checks.
+- Versioned endpoints.
+
+Possible endpoints:
+
+POST /api/v1/chat
+POST /api/v1/conversations
+GET /api/v1/conversations
+GET /api/v1/conversations/:id
+DELETE /api/v1/conversations/:id
+
+GET /api/v1/models
+GET /api/v1/capabilities
+GET /api/v1/health
+
+POST /api/v1/files/upload
+GET /api/v1/files/:id
+
+POST /api/v1/images/generate
+POST /api/v1/videos/generate
+
+POST /api/v1/audio/transcribe
+POST /api/v1/audio/synthesize
+
+POST /api/v1/projects
+GET /api/v1/projects
+
+Use authentication and permission checks for protected endpoints.
+
+Heavy tasks must use background jobs and return job identifiers.
+
+Provide job status and progress endpoints.
+
+Do not expose private model ports or internal service credentials.
+
+---
+
+19. USER ACCOUNTS AND SETTINGS
+
+Implement a user system.
+
+Support:
+
+- Registration.
+- Login.
+- Logout.
+- Secure password storage.
+- Session management.
+- Account settings.
+- User preferences.
+- Language settings.
+- Theme settings.
+- Conversation privacy.
+- Memory settings.
+- Data export.
+- Account deletion.
+
+Use secure authentication practices.
+
+Never store plaintext passwords.
+
+Do not expose database records between users.
+
+If a single-user installation mode is provided, keep it secure and document its limitations.
+
+---
+
+20. ADMINISTRATION
+
+Create an administrator system.
+
+Administrators may manage:
+
+- Users.
+- Models.
+- Model configuration.
+- System prompt.
+- AI services.
+- Capability availability.
+- Version entitlements.
+- Resource usage.
+- Job queues.
+- Storage.
+- Logs.
+- Health status.
+- API access.
+
+Admin functionality must be protected by backend authorization.
+
+Never rely on frontend-only role checks.
+
+Record important administrative actions.
+
+Do not expose secrets in logs.
+
+---
+
+21. CAPABILITY REGISTRY
+
+Implement a central capability registry.
+
+Every feature must report a real status.
+
+Supported statuses:
+
+- Available.
+- Available with limitations.
+- Model not installed.
+- Hardware insufficient.
+- Service offline.
+- Locked.
+- Coming soon.
+- Disabled by administrator.
+
+The frontend must retrieve these statuses from the backend.
+
+If a feature is unavailable:
+
+- Disable its action.
+- Explain why.
+- Avoid fake outputs.
+- Do not pretend the task succeeded.
+
+The backend must enforce the same availability checks.
+
+This registry must support all three MoonPro versions.
+
+---
+
+22. DATABASE DESIGN
+
+Use SQLite initially.
+
+Design normalized tables for:
+
+- users.
+- sessions.
+- api_keys.
+- conversations.
+- messages.
+- projects.
+- project_files.
+- memories.
+- custom_assistants.
+- assistant_tools.
+- uploaded_files.
+- generated_assets.
+- models.
+- model_configs.
+- jobs.
+- user_settings.
+- usage_records.
+- admin_logs.
+
+Use:
+
+- Foreign keys.
+- Appropriate indexes.
+- Transactions.
+- Database migrations.
+- Ownership validation.
+- Safe deletion rules.
+
+Use SQLite WAL mode where appropriate.
+
+Do not put large binary files directly into ordinary conversation records.
+
+Store assets separately and reference them through database metadata.
+
+---
+
+23. SECURITY AND PRIVACY
+
+Security is mandatory.
+
+Implement:
+
+- Input validation.
+- Output sanitization.
+- Authentication.
+- Authorization.
+- Rate limiting.
+- Request size limits.
+- Secure file uploads.
+- Path traversal protection.
+- CSRF protection where applicable.
+- Secure cookies.
+- Session expiration.
+- API key protection.
+- Error handling.
+- Audit logs.
+- Ownership checks.
+- Private inference services.
+
+Never:
+
+- Expose model ports publicly.
+- Expose database files through static hosting.
+- Commit secrets.
+- Log passwords or API keys.
+- Trust uploaded files.
+- Execute arbitrary AI-generated shell commands.
+- Allow users to access other users' files.
+- Allow model output to bypass backend security.
+
+Use environment variables for necessary deployment secrets.
+
+Keep ".env.example" minimal.
+
+Do not invent unnecessary environment variables.
+
+---
+
+24. PERFORMANCE AND RESOURCE MANAGEMENT
+
+MoonPro must be designed for real server limitations.
+
+Implement:
+
+- Hardware detection.
+- RAM monitoring.
+- GPU detection where supported.
+- CPU detection.
+- Model memory estimation where possible.
+- Concurrent request limits.
+- Background job queues.
+- Generation cancellation.
+- Model loading and unloading.
+- Storage monitoring.
+- Request timeouts.
+- Service health checks.
+
+Do not assume a powerful GPU.
+
+Do not load every AI model simultaneously.
+
+Load optional services only when needed and when resources permit.
+
+Use configurable model paths.
+
+Provide clear installation guidance for CPU-only and GPU-enabled environments.
+
+Do not promise a specific generation speed or model quality without benchmarking.
+
+---
+
+25. RECOMMENDED PROJECT STRUCTURE
+
+Build a clean, modular project.
+
+MoonPro/
+├── public/
+│   ├── index.html
+│   ├── assets/
+│   ├── css/
+│   │   ├── main.css
+│   │   ├── animations.css
+│   │   ├── chat.css
+│   │   └── responsive.css
+│   └── js/
+│       ├── app.js
+│       ├── chat.js
+│       ├── sidebar.js
+│       ├── versions.js
+│       ├── uploads.js
+│       ├── voice.js
+│       ├── projects.js
+│       ├── memory.js
+│       ├── workspace.js
+│       └── settings.js
+│
+├── backend/
+│   ├── server.js
+│   ├── routes/
+│   ├── middleware/
+│   ├── controllers/
+│   ├── services/
+│   ├── security/
+│   ├── jobs/
+│   └── database/
+│
+├── ai/
+│   ├── prompt.txt
+│   ├── model-config.json
+│   └── models/
+│
+├── services/
+│   ├── text-engine/
+│   ├── vision-engine/
+│   ├── image-generation/
+│   ├── video-generation/
+│   ├── speech-recognition/
+│   ├── speech-synthesis/
+│   ├── document-processing/
+│   ├── data-analysis/
+│   ├── web-research/
+│   └── embedding-engine/
+│
+├── storage/
+│   ├── uploads/
+│   ├── generated-images/
+│   ├── generated-videos/
+│   ├── generated-audio/
+│   └── generated-files/
+│
+├── data/
+│   └── moonpro.db
+│
+├── logs/
+├── tests/
+├── scripts/
+├── .env.example
+├── .gitignore
+├── package.json
+└── README.md
+
+You may adjust this structure when technically justified, but keep the architecture modular and easy to maintain.
+
+---
+
+26. USER INTERFACE REQUIREMENTS
+
+The interface must contain:
+
+Main navigation
+
+- New Chat.
+- Conversation History.
+- Search.
+- Projects.
+- Custom AI.
+- Workspace.
+- Settings.
+
+Chat interface
+
+- Message composer.
+- Send button.
+- Stop generation.
+- File attachment.
+- Image attachment.
+- Voice input.
+- Model selector.
+- Version selector.
+- Tool availability indicators.
+
+AI response interface
+
+- Streaming text.
+- Markdown.
+- Code blocks.
+- Copy controls.
+- Regenerate.
+- Feedback controls.
+- Generated media previews.
+- File download controls.
+
+Settings
+
+- Appearance.
+- Language.
+- Model preferences.
+- Memory controls.
+- Voice settings.
+- Account settings.
+- Privacy settings.
+
+All controls must perform their advertised actions.
+
+Do not create decorative buttons that do nothing.
+
+Do not show unavailable functionality as active.
+
+---
+
+27. ERROR HANDLING
+
+Provide meaningful error messages for:
+
+- Model unavailable.
+- Model loading failure.
+- Insufficient memory.
+- GPU unavailable.
+- Invalid file.
+- Unsupported file.
+- File too large.
+- Upload failure.
+- Generation failure.
+- Timeout.
+- Rate limit.
+- Authentication failure.
+- Permission denied.
+- Database failure.
+- Service offline.
+- Context overflow.
+
+Errors must be understandable to normal users.
+
+Technical details should be available in protected server logs.
+
+Never return secrets or internal stack traces to ordinary users.
+
+---
+
+28. TESTING REQUIREMENTS
+
+Create actual automated tests.
+
+Test:
+
+- Server startup.
+- Database initialization.
+- User authentication.
+- Authorization.
+- Conversation creation.
+- Message persistence.
+- Streaming.
+- Prompt loading.
+- Model availability.
+- File upload.
+- File validation.
+- Document extraction.
+- Tool permissions.
+- Version restrictions.
+- Job processing.
+- File downloads.
+- API authentication.
+- Error handling.
+
+Create integration tests for important workflows.
+
+Do not claim tests passed unless they were actually executed.
+
+Clearly distinguish:
+
+- Implemented.
+- Tested successfully.
+- Partially tested.
+- Not tested.
+- Blocked by missing hardware or models.
+
+---
+
+29. INSTALLATION AND DOCUMENTATION
+
+Create a complete README.md.
+
+Include:
+
+1. Project overview.
+2. Architecture.
+3. Requirements.
+4. Installation.
+5. Configuration.
+6. Database initialization.
+7. Model installation.
+8. AI service configuration.
+9. CPU-only deployment.
+10. GPU deployment where supported.
+11. Running MoonPro.
+12. Nginx configuration.
+13. HTTPS setup.
+14. Updating.
+15. Backups.
+16. Troubleshooting.
+17. API documentation.
+18. Security recommendations.
+
+Create useful scripts for:
+
+- Installation.
+- Starting.
+- Stopping.
+- Health checks.
+- Database migrations.
+- Model setup where possible.
+
+Do not require unnecessary manual configuration.
+
+Provide sensible defaults.
+
+---
+
+30. IMPLEMENTATION STRATEGY
+
+Do not attempt to load every model and service immediately.
+
+Build in stages while keeping the architecture ready for future expansion.
+
+Stage 1 — Core MoonPro
+
+- Website.
+- Responsive UI.
+- Backend.
+- Database.
+- Authentication.
+- Local text model.
+- Streaming chat.
+- Conversation history.
+- System prompt.
+- Basic code assistance.
+- Capability registry.
+
+Stage 2 — Knowledge and Productivity
+
+- File uploads.
+- Document analysis.
+- Image understanding.
+- Projects.
+- Memory.
+- File generation.
+- Code workspace.
+- Data analysis.
+
+Stage 3 — Multimodal
+
+- Image generation.
+- Voice input.
+- Text-to-speech.
+- Video understanding.
+- Video generation.
+- Advanced multimodal workflows.
+
+Stage 4 — Ecosystem
+
+- Custom AI assistants.
+- Developer API.
+- Advanced administration.
+- Advanced tool orchestration.
+- Performance optimization.
+- Expanded version management.
+
+Each stage must be independently testable.
+
+Do not mark a future stage as completed simply because its UI exists.
+
+---
+
+31. STRICT DEVELOPMENT RULES
+
+1. Build a real application, not a mockup.
+2. Do not use external hosted AI inference APIs.
+3. Do not generate fake AI answers.
+4. Do not create fake model availability.
+5. Do not fake image or video generation.
+6. Do not pretend code has been executed.
+7. Do not leave critical buttons nonfunctional.
+8. Do not hardcode the system prompt in frontend code.
+9. Create the actual "ai/prompt.txt".
+10. Keep the project modular.
+11. Use real backend APIs.
+12. Enforce permissions on the backend.
+13. Keep inference services private.
+14. Do not assume hardware capabilities.
+15. Do not install every optional model automatically.
+16. Avoid unnecessary environment variables.
+17. Do not rewrite the entire project unnecessarily when modifying existing code.
+18. Preserve working functionality when implementing updates.
+19. Do not remove features without a technical reason.
+20. Document limitations honestly.
+
+If a feature cannot be implemented because a compatible model, dependency, or hardware resource is missing, implement its integration interface and report its actual status.
+
+Do not silently replace it with a simulation.
+
+---
+
+32. FINAL DELIVERABLES
+
+Deliver a complete MoonPro project containing:
+
+- Full frontend source code.
+- Full backend source code.
+- Database initialization and migrations.
+- AI model manager.
+- Local inference integration.
+- Actual "ai/prompt.txt".
+- Service adapters.
+- File upload and processing system.
+- Multimodal service interfaces.
+- Tool manager.
+- Authentication and security.
+- Version and capability management.
+- Developer API.
+- Automated tests.
+- ".env.example".
+- ".gitignore".
+- Complete README.md.
+- Installation scripts.
+
+The application must be runnable after following the documented installation steps.
+
+At completion, provide a report containing:
+
+1. Implemented features.
+2. Successfully tested features.
+3. Features requiring model downloads.
+4. Features requiring GPU or additional RAM.
+5. Features not yet implemented.
+6. Installation instructions.
+7. Exact startup command.
+8. Default local URL and port.
+9. Required environment variables.
+10. Known limitations.
+
+Do not claim full completion if essential functions are still missing.
+
+---
+
+FINAL OBJECTIVE
+
+Build MoonPro as a genuine independent AI ecosystem owned by Moon Studio.
+
+It should provide a unified, polished experience for conversation, programming, research, files, images, videos, voice, data analysis, projects, memory, and custom assistants.
+
+The platform must be designed to grow without requiring a complete rewrite.
+
+MoonPro is not a wrapper around another company's AI API. It is a self-hosted AI platform with its own inference infrastructure, system prompt, backend, services, and developer API.
+
+Prioritize real functionality, reliability, security, maintainability, and honest capability reporting over impressive but nonfunctional demonstrations.

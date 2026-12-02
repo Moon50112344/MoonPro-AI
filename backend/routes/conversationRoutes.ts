@@ -1,0 +1,264 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { getDb } from '../database/db.ts';
+import { requireAuth } from '../middleware/authMiddleware.ts';
+
+const router = Router();
+router.use(requireAuth);
+
+router.get('/', (req, res) => {
+  const db = getDb();
+  const search = String(req.query.q || '').trim();
+  const archived = req.query.archived === '1' ? 1 : 0;
+  const projectId = req.query.projectId ? String(req.query.projectId) : null;
+
+  let sql = `
+    SELECT c.*,
+      (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) as message_count,
+      (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message
+    FROM conversations c
+    WHERE c.user_id = ? AND c.is_archived = ?
+  `;
+  const params: unknown[] = [req.authUser!.id, archived];
+
+  if (projectId) {
+    sql += ' AND c.project_id = ?';
+    params.push(projectId);
+  }
+  if (search) {
+    sql += ` AND (c.title LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?))`;
+    params.push(`%${search}%`, `%${search}%`);
+  }
+
+  sql += ' ORDER BY c.is_pinned DESC, c.updated_at DESC LIMIT 200';
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+
+  res.json({
+    conversations: rows.map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      projectId: r.project_id ? String(r.project_id) : null,
+      assistantId: r.assistant_id ? String(r.assistant_id) : null,
+      versionTier: String(r.version_tier),
+      modelId: r.model_id ? String(r.model_id) : null,
+      isPinned: Boolean(r.is_pinned),
+      isArchived: Boolean(r.is_archived),
+      messageCount: Number(r.message_count || 0),
+      lastMessagePreview: r.last_message ? String(r.last_message).slice(0, 120) : '',
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    })),
+  });
+});
+
+router.post('/', (req, res) => {
+  const db = getDb();
+  const { title, projectId, assistantId, modelId } = req.body || {};
+
+  if (projectId) {
+    const owned = db
+      .prepare('SELECT id FROM projects WHERE id = ? AND user_id = ?')
+      .get(String(projectId), req.authUser!.id);
+    if (!owned) {
+      res.status(404).json({ error: 'Project not found.', code: 'NOT_FOUND' });
+      return;
+    }
+  }
+
+  if (assistantId) {
+    const ownedAst = db
+      .prepare('SELECT id FROM custom_assistants WHERE id = ? AND user_id = ?')
+      .get(String(assistantId), req.authUser!.id);
+    if (!ownedAst) {
+      res.status(404).json({ error: 'Custom assistant not found.', code: 'NOT_FOUND' });
+      return;
+    }
+  }
+
+  const id = crypto.randomUUID();
+  const cleanTitle = String(title || 'New Conversation').trim().slice(0, 140) || 'New Conversation';
+
+  db.prepare(`
+    INSERT INTO conversations (id, user_id, project_id, assistant_id, title, version_tier, model_id)
+    VALUES (?, ?, ?, ?, ?, 'moonpro', ?)
+  `).run(id, req.authUser!.id, projectId || null, assistantId || null, cleanTitle, modelId || null);
+
+  res.status(201).json({
+    conversation: {
+      id,
+      title: cleanTitle,
+      projectId: projectId || null,
+      assistantId: assistantId || null,
+      versionTier: 'moonpro',
+      modelId: modelId || null,
+      isPinned: false,
+      isArchived: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+  });
+});
+
+router.get('/:id', (req, res) => {
+  const db = getDb();
+  const conv = db
+    .prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.authUser!.id) as Record<string, unknown> | undefined;
+
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  const msgs = db
+    .prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC')
+    .all(conv.id) as Array<Record<string, unknown>>;
+
+  res.json({
+    conversation: {
+      id: String(conv.id),
+      title: String(conv.title),
+      projectId: conv.project_id ? String(conv.project_id) : null,
+      assistantId: conv.assistant_id ? String(conv.assistant_id) : null,
+      versionTier: String(conv.version_tier),
+      modelId: conv.model_id ? String(conv.model_id) : null,
+      isPinned: Boolean(conv.is_pinned),
+      isArchived: Boolean(conv.is_archived),
+      createdAt: String(conv.created_at),
+      updatedAt: String(conv.updated_at),
+    },
+    messages: msgs.map((m) => ({
+      id: String(m.id),
+      conversationId: String(m.conversation_id),
+      role: String(m.role),
+      content: String(m.content),
+      attachments: JSON.parse(String(m.attachments_json || '[]')),
+      metadata: JSON.parse(String(m.metadata_json || '{}')),
+      feedback: m.feedback ? String(m.feedback) : null,
+      createdAt: String(m.created_at),
+      updatedAt: String(m.updated_at),
+    })),
+  });
+});
+
+router.patch('/:id', (req, res) => {
+  const db = getDb();
+  const conv = db
+    .prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.authUser!.id) as Record<string, unknown> | undefined;
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  const title = req.body.title !== undefined ? String(req.body.title).trim().slice(0, 140) : String(conv.title);
+  const isPinned = req.body.isPinned !== undefined ? (req.body.isPinned ? 1 : 0) : Number(conv.is_pinned);
+  const isArchived = req.body.isArchived !== undefined ? (req.body.isArchived ? 1 : 0) : Number(conv.is_archived);
+  const modelId = req.body.modelId !== undefined ? req.body.modelId : conv.model_id;
+
+  db.prepare(`
+    UPDATE conversations
+    SET title = ?, is_pinned = ?, is_archived = ?, model_id = ?, updated_at = datetime('now')
+    WHERE id = ? AND user_id = ?
+  `).run(title || 'Untitled Conversation', isPinned, isArchived, modelId || null, conv.id, req.authUser!.id);
+
+  res.json({ ok: true });
+});
+
+router.delete('/:id', (req, res) => {
+  const db = getDb();
+  const result = db.prepare('DELETE FROM conversations WHERE id = ? AND user_id = ?').run(req.params.id, req.authUser!.id);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'Conversation not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+router.get('/:id/export', (req, res) => {
+  const db = getDb();
+  const format = String(req.query.format || 'json').toLowerCase();
+  const conv = db
+    .prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.authUser!.id) as Record<string, unknown> | undefined;
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  const msgs = db
+    .prepare('SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC')
+    .all(conv.id) as Array<{ role: string; content: string; created_at: string }>;
+
+  if (format === 'md' || format === 'markdown') {
+    const md = [
+      `# ${String(conv.title)}`,
+      `Exported from MoonPro on ${new Date().toISOString()}`,
+      '',
+      ...msgs.map((m) => `### ${m.role.toUpperCase()} (${m.created_at})\n\n${m.content}\n`),
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="conversation-${conv.id}.md"`);
+    res.send(md);
+    return;
+  }
+
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="conversation-${conv.id}.json"`);
+  res.send(JSON.stringify({ conversation: conv, messages: msgs }, null, 2));
+});
+
+router.patch('/:convId/messages/:msgId', (req, res) => {
+  const db = getDb();
+  const conv = db
+    .prepare('SELECT id FROM conversations WHERE id = ? AND user_id = ?')
+    .get(req.params.convId, req.authUser!.id);
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  const msg = db
+    .prepare('SELECT * FROM messages WHERE id = ? AND conversation_id = ?')
+    .get(req.params.msgId, req.params.convId) as Record<string, unknown> | undefined;
+  if (!msg) {
+    res.status(404).json({ error: 'Message not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  if (req.body.feedback !== undefined) {
+    const fb = req.body.feedback === 'up' || req.body.feedback === 'down' ? req.body.feedback : null;
+    db.prepare("UPDATE messages SET feedback = ?, updated_at = datetime('now') WHERE id = ?").run(fb, msg.id);
+  }
+
+  if (req.body.content !== undefined && msg.role === 'user') {
+    const nextContent = String(req.body.content).trim();
+    if (!nextContent) {
+      res.status(400).json({ error: 'Message content cannot be empty.', code: 'VALIDATION_ERROR' });
+      return;
+    }
+    db.prepare("UPDATE messages SET content = ?, updated_at = datetime('now') WHERE id = ?").run(nextContent, msg.id);
+  }
+
+  res.json({ ok: true });
+});
+
+router.delete('/:convId/messages/:msgId', (req, res) => {
+  const db = getDb();
+  const conv = db
+    .prepare('SELECT id FROM conversations WHERE id = ? AND user_id = ?')
+    .get(req.params.convId, req.authUser!.id);
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  const result = db
+    .prepare('DELETE FROM messages WHERE id = ? AND conversation_id = ?')
+    .run(req.params.msgId, req.params.convId);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'Message not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+export default router;

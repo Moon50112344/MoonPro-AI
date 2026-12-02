@@ -1,0 +1,6 @@
+{
+  "name": "MoonPro",
+  "description": "MoonPro — Independent Self-Hosted Multimodal AI Platform powered by Moon Studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
