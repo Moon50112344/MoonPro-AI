@@ -33,6 +33,22 @@ interface AdminOverview {
     created_at: string;
   }>;
   serverLogs: Array<Record<string, unknown>>;
+  storage?: {
+    uploadsBytes: number;
+    generatedFilesBytes: number;
+    generatedImagesBytes: number;
+    generatedVideosBytes: number;
+    generatedAudioBytes: number;
+    temporaryBytes: number;
+    backupsBytes: number;
+    databaseBytes: number;
+  };
+  backups?: Array<{
+    fileName: string;
+    sizeBytes: number;
+    createdAt: string;
+    integrityOk: boolean;
+  }>;
 }
 
 interface AdminViewProps {
@@ -62,6 +78,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCapabilityChanged }) => 
   const [error, setError] = useState<string | null>(null);
   const [installingToolId, setInstallingToolId] = useState<string | null>(null);
   const [checkingToolId, setCheckingToolId] = useState<string | null>(null);
+  const [creatingBackup, setCreatingBackup] = useState(false);
 
   const [regName, setRegName] = useState('');
   const [regProvider, setRegProvider] = useState('llamacpp');
@@ -250,6 +267,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCapabilityChanged }) => 
       await onCapabilityChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to register local model.');
+    }
+  };
+
+  const handleCreateBackup = async () => {
+    setError(null);
+    setCreatingBackup(true);
+    try {
+      await apiRequest('/api/admin/backups', { method: 'POST' });
+      setNotice('Verified SQLite database backup created.');
+      setTimeout(() => setNotice(null), 2500);
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backup creation failed.');
+    } finally {
+      setCreatingBackup(false);
     }
   };
 
@@ -681,6 +713,40 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCapabilityChanged }) => 
             </div>
           </div>
         </div>
+
+        {/* Persistent Storage & Verified SQLite Backups */}
+        {data.storage && (
+          <div className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">Persistent Storage & Verified Backups</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  SQLite WAL database ({formatMb(data.storage.databaseBytes)} MB) · Uploads ({formatMb(data.storage.uploadsBytes)} MB) · Generated Files ({formatMb(data.storage.generatedFilesBytes)} MB) · Backups ({formatMb(data.storage.backupsBytes)} MB)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={creatingBackup}
+                onClick={() => void handleCreateBackup()}
+                className="px-3.5 py-2 rounded-lg bg-[#3b82f6] hover:bg-[#2563eb] disabled:opacity-50 text-xs font-semibold text-white mp-interactive-btn"
+              >
+                {creatingBackup ? 'Creating Backup...' : 'Create Backup Now'}
+              </button>
+            </div>
+            {data.backups && data.backups.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                {data.backups.slice(0, 6).map((b) => (
+                  <div key={b.fileName} className="p-2.5 rounded-lg bg-[#0b1120] border border-slate-800 font-mono text-[11px] flex items-center justify-between gap-2">
+                    <span className="truncate text-slate-200">{b.fileName}</span>
+                    <span className={b.integrityOk ? 'text-emerald-400 shrink-0' : 'text-red-400 shrink-0'}>
+                      {b.integrityOk ? `${formatMb(b.sizeBytes)} MB` : 'Corrupt'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

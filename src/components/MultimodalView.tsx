@@ -48,11 +48,20 @@ export const MultimodalView: React.FC<MultimodalViewProps> = ({ snapshot }) => {
     retrievedAt: string;
   } | null>(null);
 
+  const [generatedMedia, setGeneratedMedia] = useState<
+    Array<{ id: string; assetType: string; fileName: string; sizeBytes: number; downloadUrl: string; createdAt: string }>
+  >([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadFiles = async () => {
-    const res = await apiRequest<{ files: UploadedFileRecord[] }>('/api/files');
-    setFiles(res.files);
+    const [fRes, aRes] = await Promise.all([
+      apiRequest<{ files: UploadedFileRecord[] }>('/api/files'),
+      apiRequest<{
+        assets: Array<{ id: string; assetType: string; fileName: string; sizeBytes: number; downloadUrl: string; createdAt: string }>;
+      }>('/api/multimodal/assets').catch(() => ({ assets: [] })),
+    ]);
+    setFiles(fRes.files);
+    setGeneratedMedia(aRes.assets);
   };
 
   useEffect(() => {
@@ -494,6 +503,30 @@ export const MultimodalView: React.FC<MultimodalViewProps> = ({ snapshot }) => {
               <p className="text-slate-300 whitespace-pre-wrap max-h-56 overflow-y-auto leading-relaxed">
                 {extractedSource.textContent}
               </p>
+            </div>
+          )}
+        </div>
+
+        {/* Generated Media Gallery / History */}
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-white">Generated Media History</h2>
+            <span className="text-xs font-mono text-slate-400">{generatedMedia.length} item(s)</span>
+          </div>
+          {generatedMedia.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              No local generated images, videos, or audio clips yet. Outputs generated when local engines are active appear here.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {generatedMedia.map((item) => (
+                <div key={item.id} className="p-3 rounded-lg bg-[#0b1120] border border-slate-800 space-y-1.5">
+                  <div className="font-semibold text-white truncate">{item.fileName}</div>
+                  <div className="text-slate-400 font-mono text-[11px]">
+                    {item.assetType} · {Math.max(1, Math.round(item.sizeBytes / 1024))} KB
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

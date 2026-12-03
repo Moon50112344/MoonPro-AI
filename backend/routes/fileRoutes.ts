@@ -4,7 +4,13 @@ import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import { compareDocuments, processUploadedDocument } from '../../services/document-processing/index.ts';
-import { generateDownloadableFile, type SupportedGenFormat } from '../../services/file-generation/index.ts';
+import {
+  buildGeneratedFilePreview,
+  generateDownloadableFile,
+  generateProjectBundle,
+  isSupportedGenFormat,
+  type SupportedGenFormat,
+} from '../../services/file-generation/index.ts';
 import { getConfig, PATHS } from '../config/env.ts';
 import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
@@ -160,6 +166,8 @@ router.get('/generated/list', (req, res) => {
       mimeType: String(r.mime_type),
       sizeBytes: Number(r.size_bytes),
       downloadUrl: `/api/files/generated/${r.id}/download`,
+      previewUrl: `/api/files/generated/${r.id}/preview`,
+      status: 'generated',
       createdAt: String(r.created_at),
     })),
   });
@@ -173,11 +181,17 @@ router.post('/generate', async (req, res) => {
       return;
     }
 
+    const fmt = String(format).toLowerCase();
+    if (!isSupportedGenFormat(fmt)) {
+      res.status(400).json({ error: `Unsupported file generation format: ${format}`, code: 'UNSUPPORTED_FORMAT' });
+      return;
+    }
+
     const asset = await generateDownloadableFile({
       userId: req.authUser!.id,
       conversationId: conversationId ? String(conversationId) : null,
       fileName: String(fileName),
-      format: String(format) as SupportedGenFormat,
+      format: fmt as SupportedGenFormat,
       content,
     });
 
@@ -186,6 +200,74 @@ router.post('/generate', async (req, res) => {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'File generation failed.',
       code: 'GENERATION_ERROR',
+    });
+  }
+});
+
+router.post('/generate-project', async (req, res) => {
+  try {
+    const { projectName, files, conversationId } = req.body || {};
+    if (!projectName || !Array.isArray(files) || files.length === 0) {
+      res.status(400).json({ error: 'projectName and non-empty files array are required.', code: 'VALIDATION_ERROR' });
+      return;
+    }
+
+    const bundle = await generateProjectBundle({
+      userId: req.authUser!.id,
+      conversationId: conversationId ? String(conversationId) : null,
+      projectName: String(projectName),
+      files,
+    });
+
+    res.status(201).json(bundle);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Project bundle generation failed.',
+      code: 'GENERATION_ERROR',
+    });
+  }
+});
+
+router.get('/generated/:id/preview', async (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT * FROM generated_assets WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.authUser!.id) as
+    | {
+        id: string;
+        file_name: string;
+        format: string;
+        mime_type: string;
+        size_bytes: number;
+        storage_path: string;
+        created_at: string;
+      }
+    | undefined;
+
+  if (!row) {
+    res.status(404).json({ error: 'Generated file not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  try {
+    resolveSafePath(PATHS.storageDir, path.relative(PATHS.storageDir, row.storage_path));
+  } catch {
+    res.status(403).json({ error: 'Invalid storage path.', code: 'PERMISSION_DENIED' });
+    return;
+  }
+
+  if (!fs.existsSync(row.storage_path)) {
+    res.status(404).json({ error: 'Generated file no longer exists on disk.', code: 'FILE_MISSING' });
+    return;
+  }
+
+  try {
+    const preview = await buildGeneratedFilePreview(row);
+    res.json({ preview });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to build file preview.',
+      code: 'PREVIEW_ERROR',
     });
   }
 });
@@ -214,8 +296,11 @@ router.get('/generated/:id/download', (req, res) => {
     return;
   }
 
-  res.setHeader('Content-Type', String(row.mime_type));
-  res.setHeader('Content-Disposition', `attachment; filename="${sanitizeFilename(String(row.file_name))}"`);
+  const safeName = sanitizeFilename(String(row.file_name));
+  const mime = String(row.mime_type);
+  const inlinePdf = req.query.inline === '1' && mime === 'application/pdf';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Content-Disposition', `${inlinePdf ? 'inline' : 'attachment'}; filename="${safeName}"`);
   fs.createReadStream(filePath).pipe(res);
 });
 

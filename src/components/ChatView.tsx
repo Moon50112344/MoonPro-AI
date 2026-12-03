@@ -4,7 +4,9 @@ import {
   ArrowUp,
   Check,
   Copy,
+  ExternalLink,
   FileText,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -21,17 +23,24 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AiMode,
   CapabilitySnapshot,
   ChatMessage,
   ConversationSummary,
+  GeneratedAssetRecord,
   ToolProgressEvent,
   ToolStatusEntry,
   UploadedFileRecord,
+  WebSourceCitation,
 } from '../types/moonpro';
 import { apiRequest, streamSseRequest } from '../utils/api';
+import { copyTextSafely } from '../utils/clipboard';
 import { renderSafeMarkdown } from '../utils/markdown';
+import { AiModeSelector } from './AiModeSelector';
 import { MoonProWordmark, MoonStudioLogo, MoonStudioWordmark } from './BrandMark';
+import { GeneratedFileCard, GeneratedFilePreviewModal } from './GeneratedFileCard';
 import { ModelSelector } from './ModelSelector';
+import { VersionSelector } from './VersionSelector';
 
 interface ChatViewProps {
   conversation: ConversationSummary | null;
@@ -39,6 +48,8 @@ interface ChatViewProps {
   snapshot: CapabilitySnapshot | null;
   selectedModelId: string;
   onSelectModelId: (id: string) => void;
+  aiMode: AiMode;
+  onSelectAiMode: (mode: AiMode) => void;
   onOpenAdminConsole?: () => void;
   onConversationCreatedOrUpdated: (convId: string) => Promise<void>;
   onRefreshMessages: (convId: string) => Promise<void>;
@@ -55,11 +66,14 @@ interface PendingTurn {
   assistantContent: string;
   status: 'thinking' | 'streaming' | 'completed' | 'failed';
   tools: ToolProgressEvent[];
+  generatedFiles?: GeneratedAssetRecord[];
+  webSources?: WebSourceCitation[];
   error?: { code: string; error: string; remediation?: string } | null;
   retryPayload: {
     conversationId: string | null;
     message: string;
     modelId: string | null;
+    aiMode: AiMode;
     versionTier: string;
     attachmentIds: string[];
     regenerateFromMessageId?: string;
@@ -129,6 +143,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   snapshot,
   selectedModelId,
   onSelectModelId,
+  aiMode,
+  onSelectAiMode,
   onOpenAdminConsole,
   onConversationCreatedOrUpdated,
   onRefreshMessages,
@@ -147,6 +163,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [showToolsDrawer, setShowToolsDrawer] = useState(false);
   const [userTools, setUserTools] = useState<ToolStatusEntry[] | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<GeneratedAssetRecord | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const activeTurnIdRef = useRef<string | null>(null);
@@ -195,7 +212,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const btn = target.closest('.mp-copy-code') as HTMLButtonElement | null;
     if (btn) {
       const code = decodeURIComponent(btn.dataset.code || '');
-      navigator.clipboard?.writeText(code);
+      void copyTextSafely(code);
       btn.textContent = 'Copied';
       setTimeout(() => {
         btn.textContent = 'Copy';
@@ -288,6 +305,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
             status: 'completed',
             assistantMessageId: done.messageId,
             targetConversationId: done.conversationId,
+            generatedFiles: done.generatedFiles || [],
+            webSources: done.webSources || [],
           }));
           await onConversationCreatedOrUpdated(done.conversationId);
           await onRefreshMessages(done.conversationId);
@@ -362,6 +381,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       conversationId: conversation?.id || null,
       message: trimmed,
       modelId: selectedModelId || null,
+      aiMode,
       versionTier: selectedVersion,
       attachmentIds,
     };
@@ -397,6 +417,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           conversationId: turn.targetConversationId || turn.retryPayload.conversationId,
           message: '',
           modelId: selectedModelId || turn.retryPayload.modelId,
+          aiMode,
           versionTier: selectedVersion,
           attachmentIds: [],
           continueLast: true,
@@ -404,6 +425,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       : {
           ...turn.retryPayload,
           modelId: selectedModelId || turn.retryPayload.modelId,
+          aiMode,
           versionTier: selectedVersion,
         };
 
@@ -431,6 +453,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       conversationId: conversation.id,
       message: '',
       modelId: selectedModelId || null,
+      aiMode,
       versionTier: selectedVersion,
       attachmentIds: [],
       regenerateFromMessageId: assistantMsgId,
@@ -461,6 +484,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       conversationId: conversation.id,
       message: '',
       modelId: selectedModelId || null,
+      aiMode,
       versionTier: selectedVersion,
       attachmentIds: [],
       continueLast: true,
@@ -582,35 +606,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Chat Toolbar */}
       <div className="min-h-14 py-2 px-4 sm:px-6 border-b border-[var(--mp-border)] flex flex-wrap items-center justify-between gap-2.5 shrink-0 bg-[var(--mp-surface)]/50">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          {/* Version Selector */}
-          <label htmlFor="version-selector" className="sr-only">MoonPro Edition</label>
-          <select
-            id="version-selector"
-            value={selectedVersion}
-            onChange={(e) => {
-              const target = versions.find((v) => v.versionId === e.target.value);
-              if (target && target.status !== 'available') {
-                setChatError({
-                  code: 'VERSION_LOCKED',
-                  error: `${target.displayName} is currently locked until release.`,
-                  remediation: 'Continue with MoonPro (Available version).',
-                });
-                return;
-              }
-              setSelectedVersion(e.target.value);
-            }}
-            className="px-2.5 py-1.5 rounded-lg bg-[#0b1120] border border-slate-700 text-xs font-medium text-slate-200 max-w-[175px] sm:max-w-none truncate focus:outline-none focus:border-[#3b82f6]"
-          >
-            {versions.length > 0 ? (
-              versions.map((v) => (
-                <option key={v.versionId} value={v.versionId}>
-                  {v.displayName} ({v.badgeLabel})
-                </option>
-              ))
-            ) : (
-              <option value="moonpro">MoonPro (Available version)</option>
-            )}
-          </select>
+          {/* Custom MoonPro Version Selector */}
+          <VersionSelector
+            versions={versions}
+            selectedVersion={selectedVersion}
+            onSelectVersion={(vid) => setSelectedVersion(vid)}
+          />
 
           {/* Friendly Custom Model Selector */}
           <ModelSelector
@@ -814,10 +815,52 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     ) : isUser ? (
                       <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                     ) : (
-                      <div
-                        className="moonpro-prose text-sm text-slate-100"
-                        dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(msg.content) }}
-                      />
+                      <>
+                        <div
+                          className="moonpro-prose text-sm text-slate-100"
+                          dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(msg.content) }}
+                        />
+                        {Array.isArray(msg.metadata?.webSources) &&
+                          (msg.metadata.webSources as WebSourceCitation[]).length > 0 && (
+                            <div
+                              data-testid="message-web-sources"
+                              className="mt-3 pt-2.5 border-t border-slate-800/70 space-y-1.5"
+                            >
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                                <Globe className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+                                <span>Sources</span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {(msg.metadata.webSources as WebSourceCitation[]).map((src, sIdx) => (
+                                  <a
+                                    key={`${src.url}-${sIdx}`}
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b1120] border border-slate-800 hover:border-[#3b82f6]/60 text-xs text-slate-200 transition-colors"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="truncate font-medium text-[#93c5fd]">{src.title || src.domain}</div>
+                                      <div className="truncate text-[10px] text-slate-400">
+                                        {src.domain}
+                                        {src.statusNote ? ` · ${src.statusNote}` : ''}
+                                      </div>
+                                    </div>
+                                    <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                                  </a>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        {Array.isArray(msg.metadata?.generatedFiles) &&
+                          (msg.metadata.generatedFiles as GeneratedAssetRecord[]).length > 0 && (
+                            <div className="mt-3 space-y-2">
+                              {(msg.metadata.generatedFiles as GeneratedAssetRecord[]).map((gf) => (
+                                <GeneratedFileCard key={gf.id} file={gf} onPreview={(f) => setPreviewFile(f)} />
+                              ))}
+                            </div>
+                          )}
+                      </>
                     )}
 
                     {/* Message Actions */}
@@ -826,7 +869,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            navigator.clipboard?.writeText(msg.content);
+                            void copyTextSafely(msg.content);
                             setCopiedId(msg.id);
                             setTimeout(() => setCopiedId(null), 1500);
                           }}
@@ -981,10 +1024,47 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         )}
 
                         {turn.assistantContent ? (
-                          <div
-                            className="moonpro-prose text-sm text-slate-100"
-                            dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(turn.assistantContent) }}
-                          />
+                          <>
+                            <div
+                              className="moonpro-prose text-sm text-slate-100"
+                              dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(turn.assistantContent) }}
+                            />
+                            {turn.webSources && turn.webSources.length > 0 && (
+                              <div
+                                data-testid="message-web-sources"
+                                className="mt-3 pt-2.5 border-t border-slate-800/70 space-y-1.5"
+                              >
+                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                                  <Globe className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+                                  <span>Sources</span>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {turn.webSources.map((src, sIdx) => (
+                                    <a
+                                      key={`${src.url}-${sIdx}`}
+                                      href={src.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b1120] border border-slate-800 hover:border-[#3b82f6]/60 text-xs text-slate-200 transition-colors"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="truncate font-medium text-[#93c5fd]">{src.title || src.domain}</div>
+                                        <div className="truncate text-[10px] text-slate-400">{src.domain}</div>
+                                      </div>
+                                      <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {turn.generatedFiles && turn.generatedFiles.length > 0 && (
+                              <div className="mt-3 space-y-2">
+                                {turn.generatedFiles.map((gf) => (
+                                  <GeneratedFileCard key={gf.id} file={gf} onPreview={(f) => setPreviewFile(f)} />
+                                ))}
+                              </div>
+                            )}
+                          </>
                         ) : turn.status !== 'failed' ? (
                           <div className="flex items-center gap-2.5 text-sm text-slate-300 py-1">
                             <span className="mp-thinking-dots flex items-center gap-1" aria-hidden="true">
@@ -1114,8 +1194,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
               className="w-full resize-none bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
             />
 
-            <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
+            <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1131,6 +1211,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   className="hidden"
                   onChange={(e) => void handleUploadFiles(e.target.files)}
                 />
+
+                <AiModeSelector
+                  value={aiMode}
+                  onChange={onSelectAiMode}
+                  disabled={isStreaming}
+                />
+
+                <span className="hidden sm:inline-block h-4 w-px bg-slate-800 mx-0.5" aria-hidden="true" />
 
                 <button
                   type="button"
@@ -1196,6 +1284,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </form>
         </div>
       </div>
+
+      <GeneratedFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 };

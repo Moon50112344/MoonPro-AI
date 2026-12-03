@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { scoreTextSimilarity } from '../../services/embedding-engine/index.ts';
-import { InferenceUnavailableError, streamLocalChat } from '../../services/text-engine/index.ts';
+import { type AiMode, InferenceUnavailableError, streamLocalChat } from '../../services/text-engine/index.ts';
 import { orchestrateChatTools } from '../../services/text-engine/toolOrchestrator.ts';
 import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
@@ -21,6 +21,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
     conversationId,
     message,
     modelId,
+    aiMode,
     versionTier = 'moonpro',
     attachmentIds = [],
     regenerateFromMessageId,
@@ -38,6 +39,13 @@ router.post('/stream', chatLimiter, async (req, res) => {
     return;
   }
 
+  const userSettingsRow = db
+    .prepare('SELECT memory_enabled, ai_mode FROM user_settings WHERE user_id = ?')
+    .get(userId) as { memory_enabled: number; ai_mode?: string } | undefined;
+
+  const requestedAiMode: AiMode | null =
+    aiMode === 'thinking' || aiMode === 'fast' ? aiMode : null;
+
   let convId = conversationId ? String(conversationId) : null;
   if (convId) {
     const conv = db.prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?').get(convId, userId) as
@@ -50,13 +58,29 @@ router.post('/stream', chatLimiter, async (req, res) => {
   } else {
     convId = crypto.randomUUID();
     const initialTitle = String(message || 'New Conversation').trim().slice(0, 60) || 'New Conversation';
+    const initialMode: AiMode =
+      requestedAiMode || (userSettingsRow?.ai_mode === 'thinking' ? 'thinking' : 'fast');
     db.prepare(`
-      INSERT INTO conversations (id, user_id, title, version_tier, model_id)
-      VALUES (?, ?, ?, 'moonpro', ?)
-    `).run(convId, userId, initialTitle, modelId || null);
+      INSERT INTO conversations (id, user_id, title, version_tier, model_id, ai_mode)
+      VALUES (?, ?, ?, 'moonpro', ?, ?)
+    `).run(convId, userId, initialTitle, modelId || null, initialMode);
   }
 
   const convRow = db.prepare('SELECT * FROM conversations WHERE id = ?').get(convId) as Record<string, unknown>;
+  const effectiveAiMode: AiMode =
+    requestedAiMode ||
+    (convRow.ai_mode === 'thinking' || convRow.ai_mode === 'fast'
+      ? (convRow.ai_mode as AiMode)
+      : userSettingsRow?.ai_mode === 'thinking'
+        ? 'thinking'
+        : 'fast');
+
+  if (requestedAiMode && convRow.ai_mode !== requestedAiMode) {
+    db.prepare("UPDATE conversations SET ai_mode = ?, updated_at = datetime('now') WHERE id = ?").run(
+      effectiveAiMode,
+      convId
+    );
+  }
 
   // Handle message persistence before streaming
   let userMessageId: string | null = null;
@@ -161,10 +185,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
 
   // Memory retrieval (respecting user privacy/enable toggle)
   const memoryContext: string[] = [];
-  const settings = db.prepare('SELECT memory_enabled FROM user_settings WHERE user_id = ?').get(userId) as
-    | { memory_enabled: number }
-    | undefined;
-  if (!settings || settings.memory_enabled === 1) {
+  if (!userSettingsRow || userSettingsRow.memory_enabled === 1) {
     const queryText = String(message || history[history.length - 1]?.content || '');
     const memRows = db
       .prepare('SELECT content, embedding_json, project_id FROM memories WHERE user_id = ? AND is_active = 1')
@@ -196,7 +217,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
-  sendEvent('meta', { conversationId: convId, userMessageId });
+  sendEvent('meta', { conversationId: convId, userMessageId, aiMode: effectiveAiMode });
 
   const controller = new AbortController();
   res.on('close', () => {
@@ -212,6 +233,9 @@ router.post('/stream', chatLimiter, async (req, res) => {
     const orchestrated = await orchestrateChatTools({
       userId,
       userRole,
+      conversationId: convId,
+      modelId: effectiveModelId,
+      aiMode: effectiveAiMode,
       prompt: activeUserPrompt,
       attachmentIds: normalizedAttachmentIds,
       allowedAssistantTools,
@@ -224,9 +248,20 @@ router.post('/stream', chatLimiter, async (req, res) => {
 
     const combinedFileContext = [...fileContext, ...orchestrated.extraFileContext];
 
+    if (orchestrated.toolsUsed.length > 0 && !controller.signal.aborted) {
+      sendEvent('tool', {
+        toolId: 'synthesis',
+        toolName: 'Answer Synthesis',
+        status: 'running',
+        label: 'Preparing answer...',
+      });
+    }
+
+    let emittedThinkingComplete = false;
     const result = await streamLocalChat({
       messages: history,
       modelId: effectiveModelId,
+      aiMode: effectiveAiMode,
       projectInstructions,
       assistantInstructions,
       memoryContext,
@@ -235,10 +270,46 @@ router.post('/stream', chatLimiter, async (req, res) => {
       temperature: typeof temperature === 'number' ? temperature : undefined,
       maxTokens: typeof maxTokens === 'number' ? maxTokens : undefined,
       signal: controller.signal,
+      onReasoningProgress: (phase) => {
+        if (controller.signal.aborted) return;
+        if (phase === 'analyzing') {
+          sendEvent('tool', {
+            toolId: 'reasoning',
+            toolName: 'Thinking Mode',
+            status: 'running',
+            label: 'Analyzing information...',
+          });
+        } else if (phase === 'preparing') {
+          emittedThinkingComplete = true;
+          sendEvent('tool', {
+            toolId: 'reasoning',
+            toolName: 'Thinking Mode',
+            status: 'completed',
+            label: 'Preparing answer...',
+          });
+        }
+      },
       onToken: (token) => {
         sendEvent('token', { token });
       },
     });
+
+    if (orchestrated.toolsUsed.length > 0 && !controller.signal.aborted) {
+      sendEvent('tool', {
+        toolId: 'synthesis',
+        toolName: 'Answer Synthesis',
+        status: 'completed',
+        label: 'Answer ready',
+      });
+    }
+    if (effectiveAiMode === 'thinking' && !emittedThinkingComplete && !controller.signal.aborted) {
+      sendEvent('tool', {
+        toolId: 'reasoning',
+        toolName: 'Thinking Mode',
+        status: 'completed',
+        label: 'Thinking complete',
+      });
+    }
 
     const assistantMsgId = crypto.randomUUID();
     db.prepare(`
@@ -251,9 +322,12 @@ router.post('/stream', chatLimiter, async (req, res) => {
       JSON.stringify({
         modelId: result.modelId,
         provider: result.provider,
+        aiMode: result.aiMode,
         tokensEstimate: result.tokensEstimate,
         durationMs: Date.now() - startedAt,
         toolsUsed: orchestrated.toolsUsed,
+        generatedFiles: orchestrated.generatedAssets,
+        webSources: orchestrated.webSources,
       })
     );
 
@@ -268,8 +342,11 @@ router.post('/stream', chatLimiter, async (req, res) => {
       messageId: assistantMsgId,
       modelId: result.modelId,
       provider: result.provider,
+      aiMode: result.aiMode,
       tokensEstimate: result.tokensEstimate,
       toolsUsed: orchestrated.toolsUsed,
+      generatedFiles: orchestrated.generatedAssets,
+      webSources: orchestrated.webSources,
     });
     res.end();
   } catch (err) {

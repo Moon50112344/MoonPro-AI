@@ -8,6 +8,17 @@ import { getManagedLlamacppUrl } from './modelBootstrapService.ts';
 
 import { getBootstrapStatus } from './modelBootstrapService.ts';
 
+export function loadModelConfigFile(): Record<string, unknown> {
+  try {
+    if (fs.existsSync(PATHS.modelConfigFile)) {
+      return JSON.parse(fs.readFileSync(PATHS.modelConfigFile, 'utf8')) as Record<string, unknown>;
+    }
+  } catch {
+    // ignore invalid config JSON
+  }
+  return {};
+}
+
 export interface LocalModelRecord {
   id: string;
   name: string;

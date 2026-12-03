@@ -39,7 +39,7 @@
   "installationStatus": {
     "state": "ready",
     "message": "Ready",
-    "updatedAt": "2026-12-02T13:53:46.367Z"
+    "updatedAt": "2026-12-03T13:08:00.527Z"
   },
   "providers": {
     "llamacpp": {

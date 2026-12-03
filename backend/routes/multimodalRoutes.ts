@@ -1,21 +1,92 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
-import { generateImageLocally } from '../../services/image-generation/index.ts';
+import {
+  enqueueImageGenerationJob,
+  getImageGenerationCapabilities,
+} from '../../services/image-generation/index.ts';
 import { extractTextWithOcr } from '../../services/ocr/index.ts';
 import { transcribeAudioLocally } from '../../services/speech-recognition/index.ts';
 import { synthesizeSpeechLocally } from '../../services/speech-synthesis/index.ts';
-import { generateVideoLocally } from '../../services/video-generation/index.ts';
+import {
+  enqueueVideoGenerationJob,
+  getVideoGenerationCapabilities,
+} from '../../services/video-generation/index.ts';
 import { inspectAndExtractVideo } from '../../services/video-understanding/index.ts';
 import { analyzeImageLocally } from '../../services/vision-engine/index.ts';
 import { PATHS } from '../config/env.ts';
 import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
-import { resolveSafePath } from '../security/auth.ts';
-import { getCapabilitySnapshot, isVersionUnlocked } from '../services/capabilityService.ts';
+import { resolveSafePath, sanitizeFilename } from '../security/auth.ts';
+import { isVersionUnlocked } from '../services/capabilityService.ts';
 import { cancelJob, enqueueBackgroundJob, getJob, listUserJobs } from '../services/jobService.ts';
 
 const router = Router();
 router.use(requireAuth);
+
+router.get('/capabilities', async (_req, res) => {
+  const [image, video] = await Promise.all([
+    getImageGenerationCapabilities(),
+    getVideoGenerationCapabilities(),
+  ]);
+  res.json({ image, video });
+});
+
+router.get('/assets', (req, res) => {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, asset_type, file_name, format, mime_type, size_bytes, metadata_json, created_at
+       FROM generated_assets
+       WHERE user_id = ? AND asset_type IN ('image', 'video', 'audio')
+       ORDER BY created_at DESC
+       LIMIT 60`
+    )
+    .all(req.authUser!.id) as Array<Record<string, unknown>>;
+
+  res.json({
+    assets: rows.map((r) => ({
+      id: String(r.id),
+      assetType: String(r.asset_type),
+      fileName: String(r.file_name),
+      format: String(r.format),
+      mimeType: String(r.mime_type),
+      sizeBytes: Number(r.size_bytes),
+      downloadUrl: `/api/multimodal/assets/${r.id}/download`,
+      metadata: JSON.parse(String(r.metadata_json || '{}')),
+      createdAt: String(r.created_at),
+    })),
+  });
+});
+
+router.get('/assets/:id/download', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT * FROM generated_assets WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.authUser!.id) as Record<string, unknown> | undefined;
+
+  if (!row) {
+    res.status(404).json({ error: 'Generated media asset not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  const filePath = String(row.storage_path);
+  try {
+    resolveSafePath(PATHS.storageDir, path.relative(PATHS.storageDir, filePath));
+  } catch {
+    res.status(403).json({ error: 'Invalid storage path.', code: 'PERMISSION_DENIED' });
+    return;
+  }
+
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'Media asset no longer exists on disk.', code: 'FILE_MISSING' });
+    return;
+  }
+
+  res.setHeader('Content-Type', String(row.mime_type));
+  res.setHeader('Content-Disposition', `inline; filename="${sanitizeFilename(String(row.file_name))}"`);
+  fs.createReadStream(filePath).pipe(res);
+});
 
 router.post('/vision/analyze', async (req, res) => {
   const db = getDb();
@@ -118,24 +189,18 @@ router.post('/image/generate', async (req, res) => {
     return;
   }
 
-  const snapshot = await getCapabilitySnapshot();
-  const cap = snapshot.capabilities.find((c) => c.id === 'image_generation');
-  if (!cap || cap.status !== 'available') {
+  const report = await getImageGenerationCapabilities();
+  if (!report.available) {
     res.status(503).json({
-      error: cap?.reason || 'Image generation service is unavailable.',
-      code: cap?.status?.toUpperCase() || 'SERVICE_OFFLINE',
+      error: report.reason,
+      code: report.status.toUpperCase(),
+      capabilities: report,
     });
     return;
   }
 
-  try {
-    await generateImageLocally(req.body || {});
-  } catch (err) {
-    res.status(503).json({
-      error: err instanceof Error ? err.message : 'Image generation unavailable.',
-      code: 'SERVICE_OFFLINE',
-    });
-  }
+  const job = enqueueImageGenerationJob(req.authUser!.id, req.body || {});
+  res.status(202).json({ job });
 });
 
 router.post('/video/generate', async (req, res) => {
@@ -147,14 +212,18 @@ router.post('/video/generate', async (req, res) => {
     return;
   }
 
-  try {
-    await generateVideoLocally(req.body || {});
-  } catch (err) {
+  const report = await getVideoGenerationCapabilities();
+  if (!report.available) {
     res.status(503).json({
-      error: err instanceof Error ? err.message : 'Video generation unavailable.',
-      code: 'SERVICE_OFFLINE',
+      error: report.reason,
+      code: report.status.toUpperCase(),
+      capabilities: report,
     });
+    return;
   }
+
+  const job = enqueueVideoGenerationJob(req.authUser!.id, req.body || {});
+  res.status(202).json({ job });
 });
 
 router.post('/audio/transcribe', async (req, res) => {

@@ -422,4 +422,156 @@ test('full MoonPro backend integration workflow', async () => {
   });
   assert.equal(reenableCalc.status, 200);
   assert.equal((reenableCalc.json.tool as { runtimeStatus: string }).runtimeStatus, 'available');
+
+  // 12. Advanced Expansion: Version labels, Multi-file ZIP generation + Preview + Ownership isolation
+  const capsRes = await api('/api/v1/capabilities');
+  assert.equal(capsRes.status, 200);
+  const vers = capsRes.json.versions as Array<{ versionId: string; badgeLabel: string; description: string }>;
+  assert.equal(vers.find((v) => v.versionId === 'moonpro')?.badgeLabel, 'Available');
+  assert.equal(vers.find((v) => v.versionId === 'moonpro_plus')?.badgeLabel, 'Coming Soon / Locked');
+  assert.equal(vers.find((v) => v.versionId === 'moonpro_plusplus')?.badgeLabel, 'Coming Soon / Locked');
+
+  const dateCalcRes = await api('/api/tools/date-calculate', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ expression: 'days between 2026-01-01 and 2026-02-01' }),
+  });
+  assert.equal(dateCalcRes.status, 200);
+  assert.equal((dateCalcRes.json.result as { result: number }).result, 31);
+
+  const projBundleRes = await api('/api/files/generate-project', {
+    method: 'POST',
+    bearer: freshAdminBearer,
+    body: JSON.stringify({
+      projectName: 'calc-bundle',
+      files: [
+        { relativePath: 'calc.py', format: 'py', content: 'print(2 + 2)\n' },
+        { relativePath: 'README.md', format: 'md', content: '# Calculator\n' },
+      ],
+    }),
+  });
+  assert.equal(projBundleRes.status, 201);
+  const archiveAsset = projBundleRes.json.archive as { id: string; previewUrl: string; downloadUrl: string };
+  assert.ok(archiveAsset.id);
+
+  // Admin can preview their generated ZIP archive
+  const previewOwn = await api(archiveAsset.previewUrl, { bearer: freshAdminBearer });
+  assert.equal(previewOwn.status, 200);
+  assert.equal((previewOwn.json.preview as { previewKind: string }).previewKind, 'archive');
+
+  // Regular user cannot preview or download admin's generated file
+  const previewOther = await api(archiveAsset.previewUrl, { bearer: userBearer });
+  assert.equal(previewOther.status, 404);
+  const dlOther = await api(archiveAsset.downloadUrl, { bearer: userBearer });
+  assert.equal(dlOther.status, 404);
+
+  // Multimodal capabilities route returns structured status
+  const mmCaps = await api('/api/multimodal/capabilities', { bearer: userBearer });
+  assert.equal(mmCaps.status, 200);
+  assert.equal((mmCaps.json.image as { available: boolean }).available, false);
+  assert.equal((mmCaps.json.video as { available: boolean }).available, false);
+
+  // 13. API Key 20-key transactional quota, Revoke, Delete frees slot, Immediate 401
+  const createdUserKeys: Array<{ id: string; rawKey: string }> = [];
+  for (let i = 1; i <= 20; i++) {
+    const k = await api('/api/settings/api-keys', {
+      method: 'POST',
+      bearer: userBearer,
+      body: JSON.stringify({ name: `User Key ${i}` }),
+    });
+    assert.equal(k.status, 201, `Key ${i} creation should succeed`);
+    const keyObj = k.json.apiKey as { id: string; rawKey: string };
+    createdUserKeys.push(keyObj);
+    const quota = k.json.quota as { used: number; max: number; remaining: number };
+    assert.equal(quota.used, i);
+    assert.equal(quota.max, 20);
+  }
+
+  // 21st key must be rejected with 409 API_KEY_LIMIT_REACHED
+  const key21 = await api('/api/settings/api-keys', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ name: 'Key 21 Blocked' }),
+  });
+  assert.equal(key21.status, 409);
+  assert.equal(key21.json.code, 'API_KEY_LIMIT_REACHED');
+
+  // Authenticate with Key #1 -> 200, revoke Key #1 -> immediate 401
+  const key1Check = await api('/api/v1/conversations', { bearer: createdUserKeys[0].rawKey });
+  assert.equal(key1Check.status, 200);
+  const revokeRes = await api(`/api/settings/api-keys/${createdUserKeys[0].id}/revoke`, {
+    method: 'POST',
+    bearer: userBearer,
+  });
+  assert.equal(revokeRes.status, 200);
+  const key1AfterRevoke = await api('/api/v1/conversations', { bearer: createdUserKeys[0].rawKey });
+  assert.equal(key1AfterRevoke.status, 401);
+
+  // Revoked key still counts toward 20-key quota until deleted
+  const listBeforeDel = await api('/api/settings/api-keys', { bearer: userBearer });
+  assert.equal((listBeforeDel.json.quota as { used: number }).used, 20);
+
+  // Deleting the revoked key frees 1 slot -> 19/20, and creating replacement succeeds!
+  const delRes = await api(`/api/settings/api-keys/${createdUserKeys[0].id}`, {
+    method: 'DELETE',
+    bearer: userBearer,
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal((delRes.json.quota as { used: number }).used, 19);
+
+  const replacementKey = await api('/api/settings/api-keys', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ name: 'Replacement Key 20' }),
+  });
+  assert.equal(replacementKey.status, 201);
+  assert.equal((replacementKey.json.quota as { used: number }).used, 20);
+
+  // Admin backup & storage overview
+  const adminOverview = await api('/api/admin/overview', { bearer: freshAdminBearer });
+  assert.equal(adminOverview.status, 200);
+  assert.ok(typeof (adminOverview.json.storage as { databaseBytes: number }).databaseBytes === 'number');
+
+  // 14. AI Mode persistence (settings & conversation) + Research routes + SSRF enforcement
+  const initialSettings = await api('/api/settings', { bearer: userBearer });
+  assert.equal(initialSettings.status, 200);
+  assert.equal((initialSettings.json.settings as { aiMode: string }).aiMode, 'fast');
+
+  const updateMode = await api('/api/settings', {
+    method: 'PATCH',
+    bearer: userBearer,
+    body: JSON.stringify({ aiMode: 'thinking' }),
+  });
+  assert.equal(updateMode.status, 200);
+  assert.equal(updateMode.json.aiMode, 'thinking');
+
+  const reloadedSettings = await api('/api/settings', { bearer: userBearer });
+  assert.equal(reloadedSettings.status, 200);
+  assert.equal((reloadedSettings.json.settings as { aiMode: string }).aiMode, 'thinking');
+
+  const modeConv = await api('/api/conversations', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ title: 'Thinking Mode Chat', aiMode: 'thinking' }),
+  });
+  assert.equal(modeConv.status, 201);
+  const modeConvObj = modeConv.json.conversation as { id: string; aiMode: string };
+  assert.equal(modeConvObj.aiMode, 'thinking');
+
+  const ssrfBlocked = await api('/api/research/fetch', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ url: 'http://127.0.0.1:8080/health' }),
+  });
+  assert.equal(ssrfBlocked.status, 400);
+
+  const webSearchApi = await api('/api/research/search', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ query: 'Python programming language' }),
+  });
+  assert.ok(webSearchApi.status === 200 || webSearchApi.status === 503);
+  if (webSearchApi.status === 200) {
+    assert.ok(Array.isArray(webSearchApi.json.results));
+  }
 });

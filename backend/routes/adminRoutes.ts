@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { getDb } from '../database/db.ts';
 import { requireAdmin } from '../middleware/authMiddleware.ts';
+import { createDatabaseBackup, listDatabaseBackups } from '../services/backupService.ts';
 import { getCapabilitySnapshot } from '../services/capabilityService.ts';
 import { readRecentLogs, writeLog } from '../services/logger.ts';
 import {
@@ -11,6 +12,7 @@ import {
 } from '../services/modelBootstrapService.ts';
 import { registerModel, setModelLoadedState, updateModelConfig } from '../services/modelManager.ts';
 import { getSystemPrompt, loadSystemPrompt, updateSystemPrompt } from '../services/promptService.ts';
+import { getStorageTelemetry } from '../services/storageService.ts';
 import {
   installToolDependenciesByAdmin,
   listToolsWithAvailability,
@@ -49,6 +51,8 @@ router.get('/overview', async (_req, res) => {
   res.json({
     snapshot,
     tools,
+    storage: getStorageTelemetry(),
+    backups: listDatabaseBackups(),
     prompt: {
       content: prompt.content,
       versionHash: prompt.versionHash,
@@ -62,6 +66,22 @@ router.get('/overview', async (_req, res) => {
     auditLogs,
     serverLogs: readRecentLogs(80),
   });
+});
+
+router.post('/backups', async (req, res) => {
+  try {
+    const backup = await createDatabaseBackup();
+    recordAdminAction(req.authUser!.id, 'create_database_backup', 'database', backup.fileName, {
+      sizeBytes: backup.sizeBytes,
+      verified: backup.verified,
+    });
+    res.status(201).json({ backup, backups: listDatabaseBackups(), storage: getStorageTelemetry() });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Database backup failed.',
+      code: 'BACKUP_ERROR',
+    });
+  }
 });
 
 router.get('/tools', async (_req, res) => {

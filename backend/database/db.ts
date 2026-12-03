@@ -281,6 +281,39 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_sessions_bearer ON sessions(bearer_hash);
     `,
   },
+  {
+    version: 3,
+    name: 'api_keys_lifecycle_and_version_copy',
+    sql: `
+      ALTER TABLE api_keys ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'deleted'));
+      ALTER TABLE api_keys ADD COLUMN deleted_at TEXT;
+      UPDATE api_keys SET status = 'revoked' WHERE revoked_at IS NOT NULL AND status = 'active';
+      CREATE INDEX IF NOT EXISTS idx_api_keys_user_status ON api_keys(user_id, status, created_at DESC);
+
+      UPDATE version_entitlements
+      SET badge_label = 'Available',
+          description = 'The main MoonPro AI experience.'
+      WHERE version_id = 'moonpro';
+
+      UPDATE version_entitlements
+      SET badge_label = 'Coming Soon / Locked',
+          description = 'An upcoming expanded AI experience.'
+      WHERE version_id = 'moonpro_plus';
+
+      UPDATE version_entitlements
+      SET badge_label = 'Coming Soon / Locked',
+          description = 'An upcoming advanced multimodal AI experience.'
+      WHERE version_id = 'moonpro_plusplus';
+    `,
+  },
+  {
+    version: 4,
+    name: 'add_ai_mode_to_settings_and_conversations',
+    sql: `
+      ALTER TABLE user_settings ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'fast' CHECK (ai_mode IN ('fast', 'thinking'));
+      ALTER TABLE conversations ADD COLUMN ai_mode TEXT CHECK (ai_mode IN ('fast', 'thinking'));
+    `,
+  },
 ];
 
 export function initDatabase(customDbPath?: string): Database.Database {
@@ -296,8 +329,14 @@ export function initDatabase(customDbPath?: string): Database.Database {
 
   const db = new Database(targetPath);
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
+
+  const integrity = db.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+  if (integrity?.quick_check !== 'ok') {
+    throw new Error(`SQLite integrity check failed on ${targetPath}: ${integrity?.quick_check || 'unknown'}`);
+  }
 
   const tableExists = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
@@ -330,9 +369,9 @@ export function initDatabase(customDbPath?: string): Database.Database {
     insertVersion.run(
       'moonpro',
       'MoonPro',
-      'Available version',
+      'Available',
       'available',
-      'Core self-hosted AI workspace with local chat, reasoning, coding, file intelligence, vision when installed, basic data analysis, projects, and memory.',
+      'The main MoonPro AI experience.',
       JSON.stringify([
         'chat_inference',
         'conversation_history',
@@ -353,9 +392,9 @@ export function initDatabase(customDbPath?: string): Database.Database {
     insertVersion.run(
       'moonpro_plus',
       'MoonPro+',
-      'Locked',
+      'Coming Soon / Locked',
       'locked',
-      'Upcoming Moon Studio release featuring advanced reasoning models, local image generation, expanded context windows, and advanced analytics.',
+      'An upcoming expanded AI experience.',
       JSON.stringify([
         'advanced_reasoning',
         'image_generation',
@@ -367,9 +406,9 @@ export function initDatabase(customDbPath?: string): Database.Database {
     insertVersion.run(
       'moonpro_plusplus',
       'MoonPro++',
-      'Locked',
+      'Coming Soon / Locked',
       'locked',
-      'Upcoming Moon Studio flagship tier with local video generation, advanced video understanding, real-time voice mode, and high-capacity multimodal workflows.',
+      'An upcoming advanced multimodal AI experience.',
       JSON.stringify([
         'video_generation',
         'advanced_video_understanding',
@@ -392,6 +431,11 @@ export function getDb(): Database.Database {
 
 export function closeDatabase(): void {
   if (dbInstance) {
+    try {
+      dbInstance.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      // ignore if read-only or closing
+    }
     dbInstance.close();
     dbInstance = null;
   }

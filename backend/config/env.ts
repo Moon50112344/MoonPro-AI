@@ -5,6 +5,8 @@ import path from 'node:path';
 const ROOT_DIR = process.cwd();
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
+export const MAX_API_KEYS_PER_PROFILE = 20;
+
 export const PATHS = {
   root: ROOT_DIR,
   aiDir: path.join(ROOT_DIR, 'ai'),
@@ -17,10 +19,13 @@ export const PATHS = {
   logFile: path.join(ROOT_DIR, 'logs', 'moonpro.log'),
   storageDir: path.join(ROOT_DIR, 'storage'),
   uploadsDir: path.join(ROOT_DIR, 'storage', 'uploads'),
-  generatedImagesDir: path.join(ROOT_DIR, 'storage', 'generated-images'),
-  generatedVideosDir: path.join(ROOT_DIR, 'storage', 'generated-videos'),
-  generatedAudioDir: path.join(ROOT_DIR, 'storage', 'generated-audio'),
-  generatedFilesDir: path.join(ROOT_DIR, 'storage', 'generated-files'),
+  generatedDir: path.join(ROOT_DIR, 'storage', 'generated'),
+  generatedImagesDir: path.join(ROOT_DIR, 'storage', 'generated', 'images'),
+  generatedVideosDir: path.join(ROOT_DIR, 'storage', 'generated', 'videos'),
+  generatedAudioDir: path.join(ROOT_DIR, 'storage', 'generated', 'audio'),
+  generatedFilesDir: path.join(ROOT_DIR, 'storage', 'generated', 'files'),
+  temporaryDir: path.join(ROOT_DIR, 'storage', 'temporary'),
+  backupsDir: path.join(ROOT_DIR, 'storage', 'backups'),
 };
 
 export function ensureRuntimeDirectories(): void {
@@ -31,10 +36,13 @@ export function ensureRuntimeDirectories(): void {
     PATHS.logsDir,
     PATHS.storageDir,
     PATHS.uploadsDir,
+    PATHS.generatedDir,
     PATHS.generatedImagesDir,
     PATHS.generatedVideosDir,
     PATHS.generatedAudioDir,
     PATHS.generatedFilesDir,
+    PATHS.temporaryDir,
+    PATHS.backupsDir,
   ];
   for (const dir of dirs) {
     fs.mkdirSync(dir, { recursive: true });

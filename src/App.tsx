@@ -13,6 +13,7 @@ import { SettingsView } from './components/SettingsView';
 import { type AppSection, Sidebar } from './components/Sidebar';
 import { WorkspaceView } from './components/WorkspaceView';
 import type {
+  AiMode,
   BootstrapStage,
   CapabilitySnapshot,
   ChatMessage,
@@ -57,6 +58,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [selectedModelId, setSelectedModelId] = useState('');
+  const [aiMode, setAiMode] = useState<AiMode>('fast');
 
   const loadCapabilities = async () => {
     try {
@@ -91,6 +93,9 @@ export default function App() {
     if (setRes.settings.preferredModelId) {
       setSelectedModelId(setRes.settings.preferredModelId);
     }
+    if (setRes.settings.aiMode === 'thinking' || setRes.settings.aiMode === 'fast') {
+      setAiMode(setRes.settings.aiMode);
+    }
   };
 
   const loadConversationMessages = async (convId: string) => {
@@ -99,6 +104,28 @@ export default function App() {
     );
     setActiveConversationId(convId);
     setMessages(res.messages);
+    if (res.conversation.aiMode === 'thinking' || res.conversation.aiMode === 'fast') {
+      setAiMode(res.conversation.aiMode);
+    }
+  };
+
+  const handleSelectAiMode = async (nextMode: AiMode) => {
+    setAiMode(nextMode);
+    setSettings((prev) => (prev ? { ...prev, aiMode: nextMode } : prev));
+    try {
+      await apiRequest('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ aiMode: nextMode }),
+      });
+      if (activeConversationId) {
+        await apiRequest(`/api/conversations/${activeConversationId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ aiMode: nextMode }),
+        });
+      }
+    } catch {
+      // Keep local selection active even if background preference save is interrupted
+    }
   };
 
   useEffect(() => {
@@ -365,6 +392,8 @@ export default function App() {
                   snapshot={snapshot}
                   selectedModelId={selectedModelId}
                   onSelectModelId={setSelectedModelId}
+                  aiMode={aiMode}
+                  onSelectAiMode={handleSelectAiMode}
                   onOpenAdminConsole={user.role === 'admin' ? () => setActiveSection('admin') : undefined}
                   onConversationCreatedOrUpdated={async (cid) => {
                     setActiveConversationId(cid);

@@ -161,6 +161,17 @@ export interface CapabilitySnapshot {
   activeVisionModelCount: number;
 }
 
+export type AiMode = 'fast' | 'thinking';
+
+export interface WebSourceCitation {
+  title: string;
+  url: string;
+  domain: string;
+  snippet?: string;
+  accessStatus?: string;
+  statusNote?: string;
+}
+
 export interface ConversationSummary {
   id: string;
   title: string;
@@ -168,6 +179,7 @@ export interface ConversationSummary {
   assistantId: string | null;
   versionTier: string;
   modelId: string | null;
+  aiMode?: AiMode | null;
   isPinned: boolean;
   isArchived: boolean;
   messageCount?: number;
@@ -250,10 +262,54 @@ export interface UserSettings {
   theme: 'dark' | 'light';
   language: string;
   preferredModelId: string | null;
+  aiMode?: AiMode;
   memoryEnabled: boolean;
   memoryPrivacyMode: string;
   voiceInputEnabled: boolean;
   voiceTtsEnabled: boolean;
   preferredVoice: string;
   conversationPrivacy: string;
+}
+
+export interface GeneratedAssetRecord {
+  id: string;
+  fileName: string;
+  format: string;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  previewUrl?: string;
+  createdAt?: string;
+  status?: 'generated';
+}
+
+export interface GeneratedFilePreview {
+  id: string;
+  fileName: string;
+  format: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewKind: 'text' | 'table' | 'archive' | 'pdf' | 'binary';
+  textContent?: string;
+  sheetPreview?: { sheetName: string; rows: Array<Record<string, unknown>> };
+  archiveEntries?: Array<{ path: string; compressedSize: number; uncompressedSize: number; isDir: boolean }>;
+  createdAt: string;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  status: 'active' | 'revoked' | 'deleted';
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  deletedAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiKeyQuota {
+  used: number;
+  max: number;
+  remaining: number;
 }

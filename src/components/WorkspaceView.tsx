@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { WorkspaceFileRecord } from '../types/moonpro';
 import { apiRequest, ApiError } from '../utils/api';
+import { copyTextSafely } from '../utils/clipboard';
 import { renderSafeMarkdown } from '../utils/markdown';
 
 export const WorkspaceView: React.FC = () => {
@@ -246,7 +247,7 @@ export const WorkspaceView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(content);
+                    void copyTextSafely(content);
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1200);
                   }}

@@ -1,4 +1,4 @@
-import type { ToolProgressEvent } from '../types/moonpro';
+import type { AiMode, GeneratedAssetRecord, ToolProgressEvent, WebSourceCitation } from '../types/moonpro';
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -142,10 +142,17 @@ export async function streamSseRequest(
   body: Record<string, unknown>,
   handlers: {
     signal?: AbortSignal;
-    onMeta?: (data: { conversationId: string; userMessageId?: string | null }) => void;
+    onMeta?: (data: { conversationId: string; userMessageId?: string | null; aiMode?: AiMode }) => void;
     onTool?: (data: ToolProgressEvent) => void;
     onToken?: (token: string) => void;
-    onDone?: (data: { conversationId: string; messageId: string; modelId: string }) => void;
+    onDone?: (data: {
+      conversationId: string;
+      messageId: string;
+      modelId: string;
+      aiMode?: AiMode;
+      generatedFiles?: GeneratedAssetRecord[];
+      webSources?: WebSourceCitation[];
+    }) => void;
     onError?: (err: { code: string; error: string; remediation?: string; conversationId?: string }) => void;
   }
 ): Promise<void> {

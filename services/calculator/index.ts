@@ -4,7 +4,7 @@ export interface CalculatorResult {
   result: number;
   formattedResult: string;
   unit?: string;
-  method: 'math_parser' | 'unit_conversion' | 'percentage';
+  method: 'math_parser' | 'unit_conversion' | 'percentage' | 'date_calculation';
 }
 
 const CONSTANTS: Record<string, number> = {
@@ -484,9 +484,166 @@ export function evaluateCalculation(rawInput: string): CalculatorResult {
   };
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function parseIsoOrMonthDate(rawDate: string): Date | null {
+  const s = rawDate.trim().toLowerCase();
+  if (s === 'today' || s === 'now') {
+    const now = new Date();
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  }
+  if (s === 'tomorrow') {
+    const now = new Date();
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  }
+  if (s === 'yesterday') {
+    const now = new Date();
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
+  }
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    const y = Number(iso[1]);
+    const m = Number(iso[2]);
+    const d = Number(iso[3]);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
+      return dt;
+    }
+    return null;
+  }
+  const parsed = Date.parse(rawDate.trim());
+  if (!Number.isNaN(parsed)) {
+    const d = new Date(parsed);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  }
+  return null;
+}
+
+function formatUtcDate(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+export function tryDateCalculation(raw: string): CalculatorResult | null {
+  const clean = raw.trim().replace(/[?]+$/, '').trim();
+  if (!clean) return null;
+
+  // 1. Days between DATE1 and DATE2
+  const diffMatch = clean.match(
+    /(?:how\s+many\s+days\s+(?:are\s+)?between|days\s+between|difference\s+between)\s+([a-z0-9,\s-]+?)\s+(?:and|to)\s+([a-z0-9,\s-]+)$/i
+  );
+  if (diffMatch) {
+    const d1 = parseIsoOrMonthDate(diffMatch[1]);
+    const d2 = parseIsoOrMonthDate(diffMatch[2]);
+    if (d1 && d2) {
+      const days = Math.round((d2.getTime() - d1.getTime()) / 86_400_000);
+      const absDays = Math.abs(days);
+      const weeks = Number((absDays / 7).toFixed(2));
+      return {
+        expression: raw.trim(),
+        normalizedExpression: `${formatUtcDate(d1)} -> ${formatUtcDate(d2)}`,
+        result: days,
+        formattedResult: `${absDays} days (${weeks} weeks)`,
+        unit: 'days',
+        method: 'date_calculation',
+      };
+    }
+  }
+
+  // 2. Days until DATE
+  const untilMatch = clean.match(/(?:how\s+many\s+days\s+until|days\s+until)\s+([a-z0-9,\s-]+)$/i);
+  if (untilMatch) {
+    const today = parseIsoOrMonthDate('today')!;
+    const target = parseIsoOrMonthDate(untilMatch[1]);
+    if (target) {
+      const days = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+      return {
+        expression: raw.trim(),
+        normalizedExpression: `${formatUtcDate(today)} -> ${formatUtcDate(target)}`,
+        result: days,
+        formattedResult: `${days} days (until ${formatUtcDate(target)})`,
+        unit: 'days',
+        method: 'date_calculation',
+      };
+    }
+  }
+
+  // 3. Add / subtract days/weeks/months/years: "2026-01-15 + 45 days" or "add 14 days to 2026-03-01"
+  const exprAddMatch = clean.match(
+    /^(\d{4}-\d{1,2}-\d{1,2}|today|tomorrow|yesterday)\s*([+-])\s*(\d+)\s*(day|days|week|weeks|month|months|year|years)$/i
+  );
+  const phraseAddMatch = clean.match(
+    /^(add|subtract)\s+(\d+)\s*(day|days|week|weeks|month|months|year|years)\s+(?:to|from)\s+(\d{4}-\d{1,2}-\d{1,2}|today|tomorrow|yesterday)$/i
+  );
+
+  if (exprAddMatch || phraseAddMatch) {
+    const baseStr = exprAddMatch ? exprAddMatch[1] : phraseAddMatch![4];
+    const sign = exprAddMatch
+      ? exprAddMatch[2] === '-'
+        ? -1
+        : 1
+      : phraseAddMatch![1].toLowerCase() === 'subtract'
+        ? -1
+        : 1;
+    const amount = Number(exprAddMatch ? exprAddMatch[3] : phraseAddMatch![2]) * sign;
+    const unit = (exprAddMatch ? exprAddMatch[4] : phraseAddMatch![3]).toLowerCase();
+    const baseDate = parseIsoOrMonthDate(baseStr);
+    if (baseDate) {
+      const out = new Date(baseDate.getTime());
+      if (unit.startsWith('day')) out.setUTCDate(out.getUTCDate() + amount);
+      else if (unit.startsWith('week')) out.setUTCDate(out.getUTCDate() + amount * 7);
+      else if (unit.startsWith('month')) out.setUTCMonth(out.getUTCMonth() + amount);
+      else if (unit.startsWith('year')) out.setUTCFullYear(out.getUTCFullYear() + amount);
+
+      const formatted = formatUtcDate(out);
+      const dayName = WEEKDAYS[out.getUTCDay()];
+      return {
+        expression: raw.trim(),
+        normalizedExpression: `${formatUtcDate(baseDate)} ${sign >= 0 ? '+' : '-'} ${Math.abs(amount)} ${unit}`,
+        result: out.getTime(),
+        formattedResult: `${formatted} (${dayName})`,
+        unit: 'date',
+        method: 'date_calculation',
+      };
+    }
+  }
+
+  // 4. Day of the week query: "what day of the week is 2026-07-04"
+  const weekdayMatch = clean.match(/(?:what\s+day\s+(?:of\s+the\s+week\s+)?(?:is|was|will\s+be))\s+(\d{4}-\d{1,2}-\d{1,2}|today|tomorrow|yesterday)/i);
+  if (weekdayMatch) {
+    const dt = parseIsoOrMonthDate(weekdayMatch[1]);
+    if (dt) {
+      const dayName = WEEKDAYS[dt.getUTCDay()];
+      return {
+        expression: raw.trim(),
+        normalizedExpression: formatUtcDate(dt),
+        result: dt.getUTCDay(),
+        formattedResult: `${dayName}, ${formatUtcDate(dt)}`,
+        unit: 'weekday',
+        method: 'date_calculation',
+      };
+    }
+  }
+
+  return null;
+}
+
+export function evaluateDateCalculation(rawInput: string): CalculatorResult {
+  const res = tryDateCalculation(rawInput);
+  if (!res) {
+    throw new Error(
+      'Unable to parse date calculation. Try formats like "days between 2026-01-01 and 2026-12-31", "2026-03-01 + 45 days", or "what day of the week is 2026-07-04".'
+    );
+  }
+  return res;
+}
+
 export function tryDetectAndCalculateFromPrompt(prompt: string): CalculatorResult | null {
   const text = prompt.trim();
   if (!text || text.length > 260) return null;
+
+  // Date calculation check
+  const dateCheck = tryDateCalculation(text);
+  if (dateCheck) return dateCheck;
 
   // Unit conversion pattern inside short prompt
   const unitCheck = tryUnitConversion(text);

@@ -18,11 +18,21 @@ import {
 } from '../backend/services/modelBootstrapService.ts';
 import { loadSystemPrompt } from '../backend/services/promptService.ts';
 import { execFileSync } from 'node:child_process';
-import { evaluateCalculation, tryDetectAndCalculateFromPrompt } from '../services/calculator/index.ts';
+import { evaluateCalculation, evaluateDateCalculation, tryDetectAndCalculateFromPrompt } from '../services/calculator/index.ts';
 import { analyzeDataset, runIsolatedPythonAnalysis } from '../services/data-analysis/index.ts';
 import { compareDocuments } from '../services/document-processing/index.ts';
 import { computeLocalLexicalVector, scoreTextSimilarity } from '../services/embedding-engine/index.ts';
+import {
+  buildGeneratedFilePreview,
+  generateDownloadableFile,
+  generateProjectBundle,
+  type SupportedGenFormat,
+} from '../services/file-generation/index.ts';
 import { checkTesseractHealth, extractTextWithOcr } from '../services/ocr/index.ts';
+import { closeDatabase, initDatabase } from '../backend/database/db.ts';
+import { detectFileGenerationIntent } from '../services/file-generation/llmContentGenerator.ts';
+import { createThinkTagStripper } from '../services/text-engine/index.ts';
+import { searchPublicWebWithMeta, shouldUseWebSearch } from '../services/web-research/index.ts';
 
 test('password hashing uses salt and verifies securely', () => {
   const hash = hashPassword('MoonStudioSecret!99');
@@ -186,5 +196,221 @@ test('tesseract OCR engine reports healthy status and extracts printed text from
     assert.ok(ocr.charCount >= 7);
   } finally {
     fs.rmSync(tmpImg, { force: true });
+  }
+});
+
+test('date calculator computes intervals, arithmetic, and weekdays deterministically', () => {
+  const diff = evaluateDateCalculation('days between 2026-01-01 and 2026-01-31');
+  assert.equal(diff.method, 'date_calculation');
+  assert.equal(diff.result, 30);
+  assert.ok(diff.formattedResult.includes('30 days'));
+
+  const added = evaluateDateCalculation('2026-03-01 + 14 days');
+  assert.ok(added.formattedResult.startsWith('2026-03-15'));
+
+  const wk = tryDetectAndCalculateFromPrompt('what day of the week is 2026-07-04?');
+  assert.ok(wk);
+  assert.ok(wk.formattedResult.includes('Saturday'));
+});
+
+test('file generation writes and validates all 26 formats, rejects broken Python syntax, and bundles ZIP projects', async () => {
+  const tmpDb = path.join(os.tmpdir(), `moonpro_unit_files_${Date.now()}.db`);
+  closeDatabase();
+  const db = initDatabase(tmpDb);
+  const uid = `unit-test-user-${Date.now()}`;
+  db.prepare(
+    `INSERT INTO users (id, email, username, display_name, password_hash, role) VALUES (?, ?, ?, 'U Test', 'h:s', 'user')`
+  ).run(uid, `${uid}@test.local`, uid);
+
+  const createdPaths: string[] = [];
+  const samples: Array<[SupportedGenFormat, string | Array<Record<string, unknown>>]> = [
+    ['py', 'print("hello moonpro")\n'],
+    ['js', 'console.log("hello");\n'],
+    ['ts', 'export const x: number = 42;\n'],
+    ['html', '<!DOCTYPE html><html><body><h1>MoonPro</h1></body></html>'],
+    ['css', 'body { margin: 0; }'],
+    ['java', 'class Main { public static void main(String[] a) {} }'],
+    ['kt', 'fun main() { println("hi") }'],
+    ['c', '#include <stdio.h>\nint main(){return 0;}'],
+    ['cpp', '#include <iostream>\nint main(){return 0;}'],
+    ['php', '<?php echo "MoonPro"; ?>'],
+    ['sql', 'SELECT 1;'],
+    ['sh', '#!/bin/sh\necho ok\n'],
+    ['cmd', '@echo off\r\necho MoonPro\r\n'],
+    ['bat', '@echo off\r\necho MoonPro\r\n'],
+    ['json', '{"ok":true}'],
+    ['xml', '<root><item>1</item></root>'],
+    ['yaml', 'name: moonpro\n'],
+    ['yml', 'name: moonpro\n'],
+    ['txt', 'Hello MoonPro\n'],
+    ['md', '# Heading\n- bullet\n'],
+    ['pdf', '# PDF Title\n\n- Fact 1\n- Fact 2\n'],
+    ['docx', '# DOCX Title\n\nParagraph text.\n'],
+    ['rtf', 'RTF document line'],
+    ['csv', 'a,b\n1,2\n'],
+    ['xlsx', [{ Name: 'Alpha', Value: 10 }, { Name: 'Beta', Value: 20 }]],
+    ['zip', 'Plain content inside zip'],
+  ];
+
+  try {
+    for (const [fmt, body] of samples) {
+      const asset = await generateDownloadableFile({
+        userId: uid,
+        fileName: `unit-${fmt}`,
+        format: fmt,
+        content: body,
+      });
+      const row = db.prepare('SELECT * FROM generated_assets WHERE id = ?').get(asset.id) as {
+        id: string;
+        file_name: string;
+        format: string;
+        mime_type: string;
+        size_bytes: number;
+        storage_path: string;
+        created_at: string;
+      };
+      assert.ok(row && fs.existsSync(row.storage_path), `Expected ${fmt} file to exist on disk`);
+      createdPaths.push(row.storage_path);
+      assert.ok(row.size_bytes > 0);
+      const preview = await buildGeneratedFilePreview(row);
+      assert.ok(preview.previewKind);
+    }
+
+    // Invalid Python syntax must fail validation
+    await assert.rejects(
+      () =>
+        generateDownloadableFile({
+          userId: uid,
+          fileName: 'broken',
+          format: 'py',
+          content: 'def broken(:\n  pass\n',
+        }),
+      /syntax error/i
+    );
+
+    // Multi-file project bundle generates individual files + zip
+    const bundle = await generateProjectBundle({
+      userId: uid,
+      projectName: 'sample-web',
+      files: [
+        { relativePath: 'index.html', format: 'html', content: '<!DOCTYPE html><html><body>Hi</body></html>' },
+        { relativePath: 'style.css', format: 'css', content: 'body { color: #fff; }' },
+        { relativePath: 'script.js', format: 'js', content: 'console.log(1);' },
+        { relativePath: 'README.md', format: 'md', content: '# Web Project' },
+      ],
+    });
+    assert.equal(bundle.files.length, 4);
+    assert.equal(bundle.archive.format, 'zip');
+    const archiveRow = db.prepare('SELECT * FROM generated_assets WHERE id = ?').get(bundle.archive.id) as {
+      id: string;
+      file_name: string;
+      format: string;
+      mime_type: string;
+      size_bytes: number;
+      storage_path: string;
+      created_at: string;
+    };
+    createdPaths.push(archiveRow.storage_path);
+    for (const f of bundle.files) {
+      const r = db.prepare('SELECT storage_path FROM generated_assets WHERE id = ?').get(f.id) as { storage_path: string };
+      createdPaths.push(r.storage_path);
+    }
+    const zipPreview = await buildGeneratedFilePreview(archiveRow);
+    assert.equal(zipPreview.previewKind, 'archive');
+    assert.ok(zipPreview.archiveEntries?.some((e) => e.path.endsWith('index.html')));
+    assert.ok(zipPreview.archiveEntries?.some((e) => e.path.endsWith('README.md')));
+  } finally {
+    for (const p of createdPaths) fs.rmSync(p, { force: true });
+    closeDatabase();
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${tmpDb}${suffix}`, { force: true });
+  }
+});
+
+test('code-writing requests stay inline in chat while explicit file/project requests trigger file generation', () => {
+  const inlineOnlyPrompts = [
+    'Make Python code.',
+    'Write a Python script for a calculator.',
+    'Create a JavaScript snippet.',
+    'Write HTML for a website.',
+    'Write CMD commands.',
+  ];
+  for (const p of inlineOnlyPrompts) {
+    assert.equal(detectFileGenerationIntent(p), null, `Expected "${p}" to stay inline code without file generation`);
+  }
+
+  const pyFile = detectFileGenerationIntent('Create a file named main.py.');
+  assert.ok(pyFile);
+  assert.equal(pyFile.kind, 'single');
+  assert.equal(pyFile.format, 'py');
+  assert.equal(pyFile.fileName, 'main.py');
+
+  const dlPy = detectFileGenerationIntent('Give me a downloadable Python file.');
+  assert.ok(dlPy);
+  assert.equal(dlPy.kind, 'single');
+  assert.equal(dlPy.format, 'py');
+
+  const exportZip = detectFileGenerationIntent('Export this project as ZIP.');
+  assert.ok(exportZip);
+  assert.equal(exportZip.kind, 'project');
+  assert.equal(exportZip.format, 'zip');
+
+  const multiFile = detectFileGenerationIntent('Create a project containing multiple files.');
+  assert.ok(multiFile);
+  assert.equal(multiFile.kind, 'project');
+  assert.equal(multiFile.format, 'zip');
+
+  const pdfReport = detectFileGenerationIntent('Save this summary as PDF.');
+  assert.ok(pdfReport);
+  assert.equal(pdfReport.kind, 'single');
+  assert.equal(pdfReport.format, 'pdf');
+
+  const dual = detectFileGenerationIntent('Show me the code in chat and give me a downloadable app.py file.');
+  assert.ok(dual);
+  assert.equal(dual.kind, 'single');
+  assert.equal(dual.format, 'py');
+  assert.equal(dual.fileName, 'app.py');
+  assert.equal(dual.wantsInlineCodeToo, true);
+});
+
+test('shouldUseWebSearch detects live/current queries accurately and skips self-contained code or math', () => {
+  const live1 = shouldUseWebSearch('What is the latest stable Python version?');
+  assert.equal(live1.needed, true);
+
+  const live2 = shouldUseWebSearch('Search the web for Bitcoin price USD');
+  assert.equal(live2.needed, true);
+
+  const live3 = shouldUseWebSearch("What is today's React news?");
+  assert.equal(live3.needed, true);
+
+  const code1 = shouldUseWebSearch('Make Python code.');
+  assert.equal(code1.needed, false);
+
+  const math1 = shouldUseWebSearch('What is 15% of 240?');
+  assert.equal(math1.needed, false);
+
+  const url1 = shouldUseWebSearch('Read https://example.com');
+  assert.equal(url1.needed, false);
+});
+
+test('createThinkTagStripper strips split <think> blocks cleanly without leaking reasoning tokens', () => {
+  const stripper = createThinkTagStripper();
+  const chunks = ['<th', 'ink>internal step 1\nstep 2</thi', 'nk>\n\nHello ', 'Moon', 'Pro!'];
+  let visible = '';
+  for (const ch of chunks) {
+    visible += stripper.push(ch).visible;
+  }
+  visible += stripper.flush();
+  assert.equal(visible, 'Hello MoonPro!');
+  assert.equal(stripper.hadThinkBlock(), true);
+});
+
+test('public web search retrieves real results cleanly via DuckDuckGo Lite / Wikipedia without throwing on reachable network', async () => {
+  const res = await searchPublicWebWithMeta('latest stable Python release python.org');
+  if (!res.networkUnavailable) {
+    assert.ok(res.hits.length > 0, 'Expected real search hits when internet is reachable');
+    assert.ok(res.hits[0].url.startsWith('http'));
+    assert.ok(res.providersUsed.length > 0);
+  } else {
+    assert.ok(typeof res.errorMessage === 'string' && res.errorMessage.length > 0);
   }
 });

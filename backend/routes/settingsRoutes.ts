@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { MAX_API_KEYS_PER_PROFILE } from '../config/env.ts';
 import { getDb } from '../database/db.ts';
 import { clearSessionCookie, requireAuth } from '../middleware/authMiddleware.ts';
 import { generateToken, hashPassword, hashToken, verifyPassword } from '../security/auth.ts';
@@ -7,6 +8,19 @@ import { writeLog } from '../services/logger.ts';
 
 const router = Router();
 router.use(requireAuth);
+
+function computeApiKeyQuota(userId: string): { used: number; max: number; remaining: number } {
+  const db = getDb();
+  const countRow = db
+    .prepare("SELECT COUNT(*) as c FROM api_keys WHERE user_id = ? AND status != 'deleted'")
+    .get(userId) as { c: number };
+  const used = Number(countRow?.c || 0);
+  return {
+    used,
+    max: MAX_API_KEYS_PER_PROFILE,
+    remaining: Math.max(0, MAX_API_KEYS_PER_PROFILE - used),
+  };
+}
 
 router.get('/', (req, res) => {
   const db = getDb();
@@ -24,6 +38,7 @@ router.get('/', (req, res) => {
       theme: String(settings.theme),
       language: String(settings.language),
       preferredModelId: settings.preferred_model_id ? String(settings.preferred_model_id) : null,
+      aiMode: settings.ai_mode === 'thinking' ? 'thinking' : 'fast',
       memoryEnabled: Boolean(settings.memory_enabled),
       memoryPrivacyMode: String(settings.memory_privacy_mode),
       voiceInputEnabled: Boolean(settings.voice_input_enabled),
@@ -45,6 +60,12 @@ router.patch('/', (req, res) => {
   const language = b.language ? String(b.language).slice(0, 12) : String(current?.language || 'en');
   const preferredModelId =
     b.preferredModelId !== undefined ? (b.preferredModelId ? String(b.preferredModelId) : null) : current?.preferred_model_id;
+  const aiMode =
+    b.aiMode === 'thinking' || b.aiMode === 'fast'
+      ? b.aiMode
+      : current?.ai_mode === 'thinking'
+        ? 'thinking'
+        : 'fast';
   const memoryEnabled = b.memoryEnabled !== undefined ? (b.memoryEnabled ? 1 : 0) : Number(current?.memory_enabled ?? 1);
   const memoryPrivacyMode = b.memoryPrivacyMode ? String(b.memoryPrivacyMode).slice(0, 32) : String(current?.memory_privacy_mode || 'standard');
   const voiceInputEnabled = b.voiceInputEnabled !== undefined ? (b.voiceInputEnabled ? 1 : 0) : Number(current?.voice_input_enabled ?? 1);
@@ -54,7 +75,7 @@ router.patch('/', (req, res) => {
 
   db.prepare(`
     UPDATE user_settings
-    SET theme = ?, language = ?, preferred_model_id = ?, memory_enabled = ?, memory_privacy_mode = ?,
+    SET theme = ?, language = ?, preferred_model_id = ?, ai_mode = ?, memory_enabled = ?, memory_privacy_mode = ?,
         voice_input_enabled = ?, voice_tts_enabled = ?, preferred_voice = ?, conversation_privacy = ?,
         updated_at = datetime('now')
     WHERE user_id = ?
@@ -62,6 +83,7 @@ router.patch('/', (req, res) => {
     theme,
     language,
     preferredModelId || null,
+    aiMode,
     memoryEnabled,
     memoryPrivacyMode,
     voiceInputEnabled,
@@ -78,7 +100,7 @@ router.patch('/', (req, res) => {
     );
   }
 
-  res.json({ ok: true });
+  res.json({ ok: true, aiMode });
 });
 
 router.post('/password', (req, res) => {
@@ -102,48 +124,143 @@ router.post('/password', (req, res) => {
 
 router.get('/api-keys', (req, res) => {
   const db = getDb();
+  const includeDeleted = req.query.includeDeleted === '1' || req.query.includeDeleted === 'true';
   const rows = db
-    .prepare('SELECT id, name, key_prefix, scopes, rate_limit_per_min, last_used_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC')
-    .all(req.authUser!.id);
-  res.json({ apiKeys: rows });
+    .prepare(
+      `SELECT id, name, key_prefix, scopes, rate_limit_per_min,
+              CASE
+                WHEN deleted_at IS NOT NULL OR status = 'deleted' THEN 'deleted'
+                WHEN revoked_at IS NOT NULL OR status = 'revoked' THEN 'revoked'
+                ELSE 'active'
+              END as status,
+              last_used_at, revoked_at, deleted_at, created_at
+       FROM api_keys
+       WHERE user_id = ? ${includeDeleted ? '' : "AND status != 'deleted' AND deleted_at IS NULL"}
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .all(req.authUser!.id) as Array<Record<string, unknown>>;
+
+  const apiKeys = rows.map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    keyPrefix: String(row.key_prefix),
+    scopes: String(row.scopes),
+    rateLimitPerMin: Number(row.rate_limit_per_min || 60),
+    status: String(row.status) as 'active' | 'revoked' | 'deleted',
+    lastUsedAt: row.last_used_at ? String(row.last_used_at) : null,
+    revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+    deletedAt: row.deleted_at ? String(row.deleted_at) : null,
+    createdAt: String(row.created_at),
+  }));
+
+  res.json({
+    apiKeys,
+    quota: computeApiKeyQuota(req.authUser!.id),
+  });
 });
 
 router.post('/api-keys', (req, res) => {
   const db = getDb();
   const { name, scopes = 'chat,files,projects' } = req.body || {};
-  const cleanName = String(name || 'Developer Key').trim().slice(0, 80);
+  const cleanName = String(name || 'Developer Key').trim().slice(0, 80) || 'Developer Key';
+  const cleanScopes = String(scopes || 'chat,files,projects')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(',')
+    .slice(0, 150) || 'chat,files,projects';
+
   const rawKey = `mp_live_${generateToken(24)}`;
   const keyHash = hashToken(rawKey);
-  const keyPrefix = rawKey.slice(0, 14);
+  const keyPrefix = rawKey.slice(0, 15);
   const id = crypto.randomUUID();
 
-  db.prepare(`
-    INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, scopes)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(id, req.authUser!.id, cleanName, keyPrefix, keyHash, String(scopes).slice(0, 150));
+  try {
+    const createTx = db.transaction(() => {
+      const countRow = db
+        .prepare("SELECT COUNT(*) as c FROM api_keys WHERE user_id = ? AND status != 'deleted' AND deleted_at IS NULL")
+        .get(req.authUser!.id) as { c: number };
+      if (Number(countRow?.c || 0) >= MAX_API_KEYS_PER_PROFILE) {
+        return false;
+      }
 
-  writeLog('AUDIT', 'Created MoonPro developer API key', { userId: req.authUser!.id, keyId: id });
-  res.status(201).json({
-    apiKey: {
-      id,
-      name: cleanName,
+      db.prepare(`
+        INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, scopes, status)
+        VALUES (?, ?, ?, ?, ?, ?, 'active')
+      `).run(id, req.authUser!.id, cleanName, keyPrefix, keyHash, cleanScopes);
+      return true;
+    });
+
+    const created = createTx();
+    if (!created) {
+      res.status(409).json({
+        error: `You have reached the maximum of ${MAX_API_KEYS_PER_PROFILE} API keys. Delete an existing key before creating another.`,
+        code: 'API_KEY_LIMIT_REACHED',
+        quota: computeApiKeyQuota(req.authUser!.id),
+      });
+      return;
+    }
+
+    const row = db
+      .prepare(
+        'SELECT id, name, key_prefix, scopes, rate_limit_per_min, status, last_used_at, revoked_at, deleted_at, created_at FROM api_keys WHERE id = ?'
+      )
+      .get(id) as Record<string, unknown>;
+
+    writeLog('AUDIT', 'Created MoonPro developer API key', {
+      userId: req.authUser!.id,
+      keyId: id,
       keyPrefix,
-      rawKey, // Returned once only on creation
-      scopes: String(scopes),
-    },
-  });
+    });
+
+    res.status(201).json({
+      apiKey: {
+        id,
+        name: cleanName,
+        keyPrefix,
+        rawKey, // Returned once only on creation
+        scopes: cleanScopes,
+        status: 'active',
+        created_at: String(row?.created_at || new Date().toISOString()),
+      },
+      quota: computeApiKeyQuota(req.authUser!.id),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to create API key.',
+      code: 'INTERNAL_ERROR',
+    });
+  }
 });
 
 router.post('/api-keys/:id/revoke', (req, res) => {
   const db = getDb();
   const result = db
-    .prepare("UPDATE api_keys SET revoked_at = datetime('now') WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
+    .prepare(
+      "UPDATE api_keys SET status = 'revoked', revoked_at = datetime('now') WHERE id = ? AND user_id = ? AND status = 'active' AND revoked_at IS NULL AND deleted_at IS NULL"
+    )
     .run(req.params.id, req.authUser!.id);
   if (result.changes === 0) {
     res.status(404).json({ error: 'Active API key not found.', code: 'NOT_FOUND' });
     return;
   }
-  res.json({ ok: true });
+  writeLog('AUDIT', 'Revoked MoonPro developer API key', { userId: req.authUser!.id, keyId: req.params.id });
+  res.json({ ok: true, quota: computeApiKeyQuota(req.authUser!.id) });
+});
+
+router.delete('/api-keys/:id', (req, res) => {
+  const db = getDb();
+  const result = db
+    .prepare(
+      "UPDATE api_keys SET status = 'deleted', deleted_at = datetime('now'), revoked_at = COALESCE(revoked_at, datetime('now')) WHERE id = ? AND user_id = ? AND status != 'deleted' AND deleted_at IS NULL"
+    )
+    .run(req.params.id, req.authUser!.id);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'API key not found or already deleted.', code: 'NOT_FOUND' });
+    return;
+  }
+  writeLog('AUDIT', 'Deleted MoonPro developer API key', { userId: req.authUser!.id, keyId: req.params.id });
+  res.json({ ok: true, quota: computeApiKeyQuota(req.authUser!.id) });
 });
 
 router.get('/export-data', (req, res) => {

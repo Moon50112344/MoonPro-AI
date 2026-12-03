@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { getDb } from '../database/db.ts';
 import { hashToken } from '../security/auth.ts';
@@ -153,14 +154,29 @@ export function attachAuthIfPresent(req: Request): AuthenticatedUser | null {
         const keyHash = hashToken(token);
         const row = db
           .prepare(
-            `SELECT k.id as key_id, k.scopes, k.revoked_at, u.id, u.email, u.username, u.display_name, u.role, u.is_active
+            `SELECT k.id as key_id, k.key_hash, k.scopes, k.status, k.revoked_at, k.deleted_at, u.id, u.email, u.username, u.display_name, u.role, u.is_active
              FROM api_keys k
              JOIN users u ON u.id = k.user_id
              WHERE k.key_hash = ?`
           )
           .get(keyHash) as Record<string, unknown> | undefined;
 
-        if (row && !row.revoked_at && Number(row.is_active) === 1) {
+        const storedHash = row ? Buffer.from(String(row.key_hash || ''), 'hex') : null;
+        const computedHash = Buffer.from(keyHash, 'hex');
+        const hashMatch =
+          Boolean(storedHash) &&
+          storedHash!.length === computedHash.length &&
+          crypto.timingSafeEqual(storedHash!, computedHash);
+
+        const isKeyActive =
+          Boolean(row) &&
+          hashMatch &&
+          String(row!.status || 'active') === 'active' &&
+          !row!.revoked_at &&
+          !row!.deleted_at &&
+          Number(row!.is_active) === 1;
+
+        if (isKeyActive && row) {
           db.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?").run(row.key_id);
           const user: AuthenticatedUser = {
             id: String(row.id),
@@ -177,7 +193,7 @@ export function attachAuthIfPresent(req: Request): AuthenticatedUser | null {
         }
         req.authFailure = {
           code: 'INVALID_SESSION',
-          message: 'API key is invalid or has been revoked.',
+          message: 'API key is invalid, revoked, or deleted.',
         };
         return null;
       }

@@ -110,23 +110,129 @@
   color: #e2e8f0;
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 0.6rem;
-  padding: 0.85rem 1rem;
+  padding: 0.9rem 1rem;
   overflow-x: auto;
+  white-space: pre;
+  word-break: normal;
   margin: 0.85em 0;
   font-size: 0.84rem;
   line-height: 1.55;
 }
+.moonpro-prose pre code {
+  background: transparent;
+  padding: 0;
+  white-space: pre;
+  word-break: normal;
+}
 
 /* Highlight.js dark theme tokens */
-.hljs-keyword, .hljs-selector-tag, .hljs-title.function_ { color: #60a5fa; }
-.hljs-string, .hljs-attr { color: #34d399; }
-.hljs-number, .hljs-literal, .hljs-boolean { color: #fbbf24; }
+.hljs-keyword, .hljs-selector-tag, .hljs-title.function_, .hljs-doctag { color: #60a5fa; font-weight: 500; }
+.hljs-string, .hljs-attr, .hljs-attribute, .hljs-template-tag { color: #34d399; }
+.hljs-number, .hljs-literal, .hljs-boolean, .hljs-symbol { color: #fbbf24; }
 .hljs-comment, .hljs-quote { color: #64748b; font-style: italic; }
-.hljs-type, .hljs-built_in, .hljs-class .hljs-title { color: #a78bfa; }
-.hljs-variable, .hljs-params { color: #e2e8f0; }
+.hljs-type, .hljs-built_in, .hljs-class .hljs-title, .hljs-title.class_ { color: #a78bfa; }
+.hljs-variable, .hljs-params, .hljs-property { color: #e2e8f0; }
+.hljs-tag, .hljs-name, .hljs-selector-class, .hljs-selector-id { color: #38bdf8; }
+.hljs-meta, .hljs-operator, .hljs-punctuation { color: #94a3b8; }
+.hljs-function, .hljs-title { color: #93c5fd; }
 
 /* Smooth subtle scrollbars */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+
+/* MoonPro UI Motion Primitives */
+@keyframes mpFadeSlideUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes mpPanelReveal {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes mpModalReveal {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes mpPulseDot {
+  0%, 80%, 100% { opacity: 0.35; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+
+@keyframes mpProgressShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+.mp-view-enter,
+.mp-msg-enter,
+.mp-chip-enter,
+.mp-alert-enter {
+  animation: mpFadeSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-panel-enter {
+  animation: mpPanelReveal 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-modal-enter {
+  animation: mpModalReveal 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-interactive-btn {
+  transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+.mp-interactive-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.mp-card-hover {
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+.mp-card-hover:hover {
+  border-color: rgba(59, 130, 246, 0.28);
+}
+
+.mp-status-dot-pulse {
+  animation: mpPulseDot 1.3s ease-in-out infinite;
+}
+
+.mp-thinking-dots span {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #60a5fa;
+  animation: mpPulseDot 1.2s ease-in-out infinite;
+}
+.mp-thinking-dots span:nth-child(2) { animation-delay: 0.18s; }
+.mp-thinking-dots span:nth-child(3) { animation-delay: 0.36s; }
+
+.mp-progress-fill {
+  background: linear-gradient(90deg, #2563eb 0%, #60a5fa 50%, #2563eb 100%);
+  background-size: 200% 100%;
+  transition: width 260ms ease;
+}
+.mp-progress-active {
+  animation: mpProgressShimmer 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-view-enter,
+  .mp-msg-enter,
+  .mp-chip-enter,
+  .mp-alert-enter,
+  .mp-panel-enter,
+  .mp-modal-enter,
+  .mp-status-dot-pulse,
+  .mp-thinking-dots span,
+  .mp-progress-active {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+

@@ -41,6 +41,7 @@ router.get('/', (req, res) => {
       assistantId: r.assistant_id ? String(r.assistant_id) : null,
       versionTier: String(r.version_tier),
       modelId: r.model_id ? String(r.model_id) : null,
+      aiMode: r.ai_mode === 'thinking' || r.ai_mode === 'fast' ? String(r.ai_mode) : null,
       isPinned: Boolean(r.is_pinned),
       isArchived: Boolean(r.is_archived),
       messageCount: Number(r.message_count || 0),
@@ -53,7 +54,8 @@ router.get('/', (req, res) => {
 
 router.post('/', (req, res) => {
   const db = getDb();
-  const { title, projectId, assistantId, modelId } = req.body || {};
+  const { title, projectId, assistantId, modelId, aiMode } = req.body || {};
+  const validAiMode = aiMode === 'thinking' || aiMode === 'fast' ? aiMode : null;
 
   if (projectId) {
     const owned = db
@@ -79,9 +81,9 @@ router.post('/', (req, res) => {
   const cleanTitle = String(title || 'New Conversation').trim().slice(0, 140) || 'New Conversation';
 
   db.prepare(`
-    INSERT INTO conversations (id, user_id, project_id, assistant_id, title, version_tier, model_id)
-    VALUES (?, ?, ?, ?, ?, 'moonpro', ?)
-  `).run(id, req.authUser!.id, projectId || null, assistantId || null, cleanTitle, modelId || null);
+    INSERT INTO conversations (id, user_id, project_id, assistant_id, title, version_tier, model_id, ai_mode)
+    VALUES (?, ?, ?, ?, ?, 'moonpro', ?, ?)
+  `).run(id, req.authUser!.id, projectId || null, assistantId || null, cleanTitle, modelId || null, validAiMode);
 
   res.status(201).json({
     conversation: {
@@ -91,6 +93,7 @@ router.post('/', (req, res) => {
       assistantId: assistantId || null,
       versionTier: 'moonpro',
       modelId: modelId || null,
+      aiMode: validAiMode,
       isPinned: false,
       isArchived: false,
       createdAt: new Date().toISOString(),
@@ -122,6 +125,7 @@ router.get('/:id', (req, res) => {
       assistantId: conv.assistant_id ? String(conv.assistant_id) : null,
       versionTier: String(conv.version_tier),
       modelId: conv.model_id ? String(conv.model_id) : null,
+      aiMode: conv.ai_mode === 'thinking' || conv.ai_mode === 'fast' ? String(conv.ai_mode) : null,
       isPinned: Boolean(conv.is_pinned),
       isArchived: Boolean(conv.is_archived),
       createdAt: String(conv.created_at),
@@ -155,12 +159,14 @@ router.patch('/:id', (req, res) => {
   const isPinned = req.body.isPinned !== undefined ? (req.body.isPinned ? 1 : 0) : Number(conv.is_pinned);
   const isArchived = req.body.isArchived !== undefined ? (req.body.isArchived ? 1 : 0) : Number(conv.is_archived);
   const modelId = req.body.modelId !== undefined ? req.body.modelId : conv.model_id;
+  const aiMode =
+    req.body.aiMode === 'thinking' || req.body.aiMode === 'fast' ? req.body.aiMode : conv.ai_mode;
 
   db.prepare(`
     UPDATE conversations
-    SET title = ?, is_pinned = ?, is_archived = ?, model_id = ?, updated_at = datetime('now')
+    SET title = ?, is_pinned = ?, is_archived = ?, model_id = ?, ai_mode = ?, updated_at = datetime('now')
     WHERE id = ? AND user_id = ?
-  `).run(title || 'Untitled Conversation', isPinned, isArchived, modelId || null, conv.id, req.authUser!.id);
+  `).run(title || 'Untitled Conversation', isPinned, isArchived, modelId || null, aiMode || null, conv.id, req.authUser!.id);
 
   res.json({ ok: true });
 });

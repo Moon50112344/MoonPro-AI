@@ -21,9 +21,11 @@ import settingsRoutes from './backend/routes/settingsRoutes.ts';
 import toolsRoutes from './backend/routes/toolsRoutes.ts';
 import workspaceRoutes from './backend/routes/workspaceRoutes.ts';
 import { getCapabilitySnapshot } from './backend/services/capabilityService.ts';
+import { createDatabaseBackup, startScheduledBackups, stopScheduledBackups } from './backend/services/backupService.ts';
 import { writeLog } from './backend/services/logger.ts';
 import { initializeModelBootstrap, stopManagedEngine } from './backend/services/modelBootstrapService.ts';
 import { loadSystemPrompt } from './backend/services/promptService.ts';
+import { cleanupExpiredTemporaryFiles } from './backend/services/storageService.ts';
 
 export function createApp(options?: { dbPath?: string; promptPath?: string }) {
   ensureRuntimeDirectories();
@@ -156,6 +158,17 @@ async function startServer() {
     writeLog('INFO', `MoonPro server started on port ${cfg.port}`, { env: cfg.nodeEnv });
     console.log(`MoonPro server listening on http://localhost:${cfg.port}`);
 
+    // Clean only expired temporary artifacts (> 24h) and schedule verified SQLite backups
+    cleanupExpiredTemporaryFiles();
+    if (process.env.MOONPRO_DISABLE_AUTO_BACKUP !== 'true') {
+      void createDatabaseBackup().catch((err) => {
+        writeLog('WARN', 'Startup database backup failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+      startScheduledBackups();
+    }
+
     // Initialize local AI model & inference engine non-blockingly in the background
     if (process.env.MOONPRO_DISABLE_AUTO_MODEL_INIT !== 'true') {
       void initializeModelBootstrap();
@@ -163,6 +176,7 @@ async function startServer() {
   });
 
   const shutdown = () => {
+    stopScheduledBackups();
     stopManagedEngine();
     server.close(() => {
       closeDatabase();

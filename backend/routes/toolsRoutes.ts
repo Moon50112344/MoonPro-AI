@@ -1,5 +1,9 @@
 import { Router } from 'express';
-import { evaluateCalculation } from '../../services/calculator/index.ts';
+import {
+  evaluateCalculation,
+  evaluateDateCalculation,
+  tryDateCalculation,
+} from '../../services/calculator/index.ts';
 import { extractTextWithOcr } from '../../services/ocr/index.ts';
 import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
@@ -47,12 +51,40 @@ router.post('/calculate', async (req, res) => {
   }
 
   try {
-    const result = evaluateCalculation(expression);
+    const dateRes = tryDateCalculation(expression);
+    const result = dateRes || evaluateCalculation(expression);
     res.json({ result });
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Invalid mathematical expression.',
       code: 'CALCULATION_ERROR',
+    });
+  }
+});
+
+router.post('/date-calculate', async (req, res) => {
+  const perm = await validateToolInvocation({
+    toolName: 'date_calculator',
+    userRole: req.authUser!.role,
+  });
+  if (!perm.allowed) {
+    res.status(403).json({ error: perm.reason || 'Date calculator unavailable.', code: 'TOOL_UNAVAILABLE' });
+    return;
+  }
+
+  const expression = String(req.body?.expression || '').trim();
+  if (!expression) {
+    res.status(400).json({ error: 'Date expression is required.', code: 'VALIDATION_ERROR' });
+    return;
+  }
+
+  try {
+    const result = evaluateDateCalculation(expression);
+    res.json({ result });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Invalid date expression.',
+      code: 'DATE_CALCULATION_ERROR',
     });
   }
 });
