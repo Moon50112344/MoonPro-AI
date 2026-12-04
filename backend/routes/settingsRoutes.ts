@@ -5,6 +5,7 @@ import { getDb } from '../database/db.ts';
 import { clearSessionCookie, requireAuth } from '../middleware/authMiddleware.ts';
 import { generateToken, hashPassword, hashToken, verifyPassword } from '../security/auth.ts';
 import { writeLog } from '../services/logger.ts';
+import { DEFAULT_AI_VERSION_ID, validateSelectableAiVersion } from '../services/aiVersionRegistry.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -33,11 +34,15 @@ router.get('/', (req, res) => {
     settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(req.authUser!.id) as Record<string, unknown>;
   }
 
+  const rawAiVersion = settings.ai_version ? String(settings.ai_version) : DEFAULT_AI_VERSION_ID;
+  const versionCheck = validateSelectableAiVersion(rawAiVersion);
+
   res.json({
     settings: {
       theme: String(settings.theme),
       language: String(settings.language),
       preferredModelId: settings.preferred_model_id ? String(settings.preferred_model_id) : null,
+      aiVersion: versionCheck.valid ? versionCheck.entry.id : DEFAULT_AI_VERSION_ID,
       aiMode: settings.ai_mode === 'thinking' ? 'thinking' : 'fast',
       memoryEnabled: Boolean(settings.memory_enabled),
       memoryPrivacyMode: String(settings.memory_privacy_mode),
@@ -55,6 +60,23 @@ router.patch('/', (req, res) => {
     | Record<string, unknown>
     | undefined;
   const b = req.body || {};
+
+  let nextAiVersion =
+    current?.ai_version && validateSelectableAiVersion(String(current.ai_version)).valid
+      ? validateSelectableAiVersion(String(current.ai_version)).entry.id
+      : DEFAULT_AI_VERSION_ID;
+
+  if (b.aiVersion !== undefined && b.aiVersion !== null && String(b.aiVersion).trim() !== '') {
+    const versionCheck = validateSelectableAiVersion(String(b.aiVersion));
+    if (!versionCheck.valid) {
+      res.status(403).json({
+        error: versionCheck.error,
+        code: versionCheck.code || 'MODEL_VERSION_UNAVAILABLE',
+      });
+      return;
+    }
+    nextAiVersion = versionCheck.entry.id;
+  }
 
   const theme = b.theme === 'light' ? 'light' : b.theme === 'dark' ? 'dark' : String(current?.theme || 'dark');
   const language = b.language ? String(b.language).slice(0, 12) : String(current?.language || 'en');
@@ -75,7 +97,7 @@ router.patch('/', (req, res) => {
 
   db.prepare(`
     UPDATE user_settings
-    SET theme = ?, language = ?, preferred_model_id = ?, ai_mode = ?, memory_enabled = ?, memory_privacy_mode = ?,
+    SET theme = ?, language = ?, preferred_model_id = ?, ai_version = ?, ai_mode = ?, memory_enabled = ?, memory_privacy_mode = ?,
         voice_input_enabled = ?, voice_tts_enabled = ?, preferred_voice = ?, conversation_privacy = ?,
         updated_at = datetime('now')
     WHERE user_id = ?
@@ -83,6 +105,7 @@ router.patch('/', (req, res) => {
     theme,
     language,
     preferredModelId || null,
+    nextAiVersion,
     aiMode,
     memoryEnabled,
     memoryPrivacyMode,
@@ -100,7 +123,7 @@ router.patch('/', (req, res) => {
     );
   }
 
-  res.json({ ok: true, aiMode });
+  res.json({ ok: true, aiMode, aiVersion: nextAiVersion });
 });
 
 router.post('/password', (req, res) => {

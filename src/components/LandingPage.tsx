@@ -224,12 +224,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ user, snapshot, onStar
   const bootstrap = snapshot?.modelBootstrap;
   const assistantStatusText =
     chatCapability?.status === 'available'
-      ? 'MoonPro AI is ready'
+      ? 'MoonPro 1.0.0 is ready'
       : bootstrap &&
           ['idle', 'checking_local_models', 'preparing_installation', 'downloading_model', 'verifying_model', 'initializing_engine', 'testing_model'].includes(
             bootstrap.stage
           )
-        ? 'MoonPro AI is initializing'
+        ? 'MoonPro 1.0.0 is initializing'
         : 'Private AI Workspace';
 
   return (
@@ -333,7 +333,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ user, snapshot, onStar
                     <Sparkles className="w-4 h-4 text-[#60a5fa]" aria-hidden="true" />
                     <span>MoonPro Workspace Preview</span>
                   </div>
-                  <span className="text-[11px] text-emerald-400 font-medium">MoonPro AI</span>
+                  <span className="text-[11px] text-emerald-400 font-medium">MoonPro 1.0.0</span>
                 </div>
 
                 <div className="space-y-3 text-xs">

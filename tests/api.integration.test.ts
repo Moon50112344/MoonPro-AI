@@ -574,4 +574,89 @@ test('full MoonPro backend integration workflow', async () => {
   if (webSearchApi.status === 200) {
     assert.ok(Array.isArray(webSearchApi.json.results));
   }
+
+  // 15. 34-Entry AI Version Registry, Persistence & Backend 403 Enforcement
+  const vCaps = await api('/api/v1/capabilities');
+  assert.equal(vCaps.status, 200);
+  const aiVersions = vCaps.json.aiVersions as Array<{
+    id: string;
+    availability: string;
+    availability_label: string;
+    selectable: boolean;
+  }>;
+  assert.equal(aiVersions.length, 34);
+  assert.equal(aiVersions.find((v) => v.id === 'moonpro-1.0.0')?.availability_label, 'AVAILABLE');
+  assert.equal(aiVersions.find((v) => v.id === 'moonpro-1.0.1')?.availability_label, 'AVAILABLE');
+  assert.equal(aiVersions.filter((v) => v.selectable).length, 2);
+
+  // Settings & Conversations accept moonpro-1.0.1 and reject locked/disabled versions with 403
+  const set101 = await api('/api/settings', {
+    method: 'PATCH',
+    bearer: userBearer,
+    body: JSON.stringify({ aiVersion: 'moonpro-1.0.1' }),
+  });
+  assert.equal(set101.status, 200);
+  assert.equal(set101.json.aiVersion, 'moonpro-1.0.1');
+
+  const reloadedAfter101 = await api('/api/settings', { bearer: userBearer });
+  assert.equal((reloadedAfter101.json.settings as { aiVersion: string }).aiVersion, 'moonpro-1.0.1');
+
+  for (const blockedVersion of ['moonpro-1.0.2', 'moonpro-1.1.5', 'moonpro-1.3.0', 'heading-moonpro']) {
+    const blockedSettings = await api('/api/settings', {
+      method: 'PATCH',
+      bearer: userBearer,
+      body: JSON.stringify({ aiVersion: blockedVersion }),
+    });
+    assert.equal(blockedSettings.status, 403);
+
+    const blockedConv = await api('/api/conversations', {
+      method: 'POST',
+      bearer: userBearer,
+      body: JSON.stringify({ title: 'Blocked', aiVersion: blockedVersion }),
+    });
+    assert.equal(blockedConv.status, 403);
+
+    const blockedStream = await api('/api/chat/stream', {
+      method: 'POST',
+      bearer: userBearer,
+      body: JSON.stringify({ message: 'Hi', aiVersion: blockedVersion }),
+    });
+    assert.equal(blockedStream.status, 403);
+
+    const blockedV1 = await api('/api/v1/chat', {
+      method: 'POST',
+      bearer: createdUserKeys[1].rawKey,
+      body: JSON.stringify({ message: 'Hi', aiVersion: blockedVersion }),
+    });
+    assert.equal(blockedV1.status, 403);
+
+    const blockedV1ModelAlias = await api('/api/v1/chat', {
+      method: 'POST',
+      bearer: createdUserKeys[1].rawKey,
+      body: JSON.stringify({ message: 'Hi', modelId: blockedVersion }),
+    });
+    assert.equal(blockedV1ModelAlias.status, 403);
+  }
+
+  // Create conversation explicitly with moonpro-1.0.1 and verify tool chip intent_analysis
+  const conv101 = await api('/api/conversations', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({ title: 'MoonPro 1.0.1 Thread', aiVersion: 'moonpro-1.0.1' }),
+  });
+  assert.equal(conv101.status, 201);
+  assert.equal((conv101.json.conversation as { aiVersion: string }).aiVersion, 'moonpro-1.0.1');
+
+  const stream101 = await api('/api/chat/stream', {
+    method: 'POST',
+    bearer: userBearer,
+    body: JSON.stringify({
+      conversationId: (conv101.json.conversation as { id: string }).id,
+      message: 'What is 15% of 240?',
+      aiVersion: 'moonpro-1.0.1',
+    }),
+  });
+  assert.equal(stream101.status, 200);
+  assert.ok(stream101.rawText.includes('intent_analysis'));
+  assert.ok(stream101.rawText.includes('Calculated: 36'));
 });

@@ -6,6 +6,11 @@ import { orchestrateChatTools } from '../../services/text-engine/toolOrchestrato
 import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
 import { createRateLimiter } from '../security/rateLimit.ts';
+import {
+  DEFAULT_AI_VERSION_ID,
+  looksLikeAiVersionIdentifier,
+  validateSelectableAiVersion,
+} from '../services/aiVersionRegistry.ts';
 import { isVersionUnlocked } from '../services/capabilityService.ts';
 import { writeLog } from '../services/logger.ts';
 
@@ -21,6 +26,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
     conversationId,
     message,
     modelId,
+    aiVersion,
     aiMode,
     versionTier = 'moonpro',
     attachmentIds = [],
@@ -39,12 +45,37 @@ router.post('/stream', chatLimiter, async (req, res) => {
     return;
   }
 
+  // Backend enforcement of selectable AI version (reject disabled/locked/coming-soon/category versions)
+  const rawRequestedVersion =
+    aiVersion !== undefined && aiVersion !== null && String(aiVersion).trim() !== ''
+      ? String(aiVersion)
+      : looksLikeAiVersionIdentifier(modelId)
+        ? String(modelId)
+        : null;
+
+  if (rawRequestedVersion) {
+    const versionCheck = validateSelectableAiVersion(rawRequestedVersion);
+    if (!versionCheck.valid) {
+      res.status(403).json({
+        error: versionCheck.error,
+        code: versionCheck.code || 'MODEL_VERSION_UNAVAILABLE',
+      });
+      return;
+    }
+  }
+
+  const normalizedUnderlyingModelId =
+    modelId && !looksLikeAiVersionIdentifier(String(modelId)) ? String(modelId) : null;
+
   const userSettingsRow = db
-    .prepare('SELECT memory_enabled, ai_mode FROM user_settings WHERE user_id = ?')
-    .get(userId) as { memory_enabled: number; ai_mode?: string } | undefined;
+    .prepare('SELECT memory_enabled, ai_mode, ai_version FROM user_settings WHERE user_id = ?')
+    .get(userId) as { memory_enabled: number; ai_mode?: string; ai_version?: string } | undefined;
 
   const requestedAiMode: AiMode | null =
     aiMode === 'thinking' || aiMode === 'fast' ? aiMode : null;
+  const requestedAiVersion = rawRequestedVersion
+    ? validateSelectableAiVersion(rawRequestedVersion).entry.id
+    : null;
 
   let convId = conversationId ? String(conversationId) : null;
   if (convId) {
@@ -60,10 +91,15 @@ router.post('/stream', chatLimiter, async (req, res) => {
     const initialTitle = String(message || 'New Conversation').trim().slice(0, 60) || 'New Conversation';
     const initialMode: AiMode =
       requestedAiMode || (userSettingsRow?.ai_mode === 'thinking' ? 'thinking' : 'fast');
+    const initialVersion =
+      requestedAiVersion ||
+      (userSettingsRow?.ai_version && validateSelectableAiVersion(userSettingsRow.ai_version).valid
+        ? validateSelectableAiVersion(userSettingsRow.ai_version).entry.id
+        : DEFAULT_AI_VERSION_ID);
     db.prepare(`
-      INSERT INTO conversations (id, user_id, title, version_tier, model_id, ai_mode)
-      VALUES (?, ?, ?, 'moonpro', ?, ?)
-    `).run(convId, userId, initialTitle, modelId || null, initialMode);
+      INSERT INTO conversations (id, user_id, title, version_tier, model_id, ai_mode, ai_version)
+      VALUES (?, ?, ?, 'moonpro', ?, ?, ?)
+    `).run(convId, userId, initialTitle, normalizedUnderlyingModelId, initialMode, initialVersion);
   }
 
   const convRow = db.prepare('SELECT * FROM conversations WHERE id = ?').get(convId) as Record<string, unknown>;
@@ -75,9 +111,17 @@ router.post('/stream', chatLimiter, async (req, res) => {
         ? 'thinking'
         : 'fast');
 
-  if (requestedAiMode && convRow.ai_mode !== requestedAiMode) {
-    db.prepare("UPDATE conversations SET ai_mode = ?, updated_at = datetime('now') WHERE id = ?").run(
+  const candidateVersion =
+    requestedAiVersion ||
+    (convRow.ai_version ? String(convRow.ai_version) : null) ||
+    (userSettingsRow?.ai_version ? String(userSettingsRow.ai_version) : DEFAULT_AI_VERSION_ID);
+  const resolvedVersionEntry = validateSelectableAiVersion(candidateVersion).entry;
+  const effectiveAiVersion = resolvedVersionEntry.id;
+
+  if ((requestedAiMode && convRow.ai_mode !== requestedAiMode) || (requestedAiVersion && convRow.ai_version !== effectiveAiVersion)) {
+    db.prepare("UPDATE conversations SET ai_mode = ?, ai_version = ?, updated_at = datetime('now') WHERE id = ?").run(
       effectiveAiMode,
+      effectiveAiVersion,
       convId
     );
   }
@@ -168,7 +212,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
   // Custom assistant instructions & tool allowlist if linked
   let assistantInstructions: string | undefined;
   let allowedAssistantTools: string[] | null = null;
-  let effectiveModelId = (modelId as string | undefined) || (convRow.model_id ? String(convRow.model_id) : null);
+  let effectiveModelId = normalizedUnderlyingModelId || (convRow.model_id ? String(convRow.model_id) : null);
   if (convRow.assistant_id) {
     const ast = db
       .prepare('SELECT instructions, model_id, is_enabled FROM custom_assistants WHERE id = ? AND user_id = ?')
@@ -217,7 +261,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
-  sendEvent('meta', { conversationId: convId, userMessageId, aiMode: effectiveAiMode });
+  sendEvent('meta', { conversationId: convId, userMessageId, aiMode: effectiveAiMode, aiVersion: effectiveAiVersion });
 
   const controller = new AbortController();
   res.on('close', () => {
@@ -236,6 +280,7 @@ router.post('/stream', chatLimiter, async (req, res) => {
       conversationId: convId,
       modelId: effectiveModelId,
       aiMode: effectiveAiMode,
+      aiVersion: effectiveAiVersion,
       prompt: activeUserPrompt,
       attachmentIds: normalizedAttachmentIds,
       allowedAssistantTools,
@@ -262,6 +307,9 @@ router.post('/stream', chatLimiter, async (req, res) => {
       messages: history,
       modelId: effectiveModelId,
       aiMode: effectiveAiMode,
+      aiVersion: effectiveAiVersion,
+      taskCategory: orchestrated.taskCategory,
+      taskRestrictions: orchestrated.restrictions,
       projectInstructions,
       assistantInstructions,
       memoryContext,
@@ -287,12 +335,32 @@ router.post('/stream', chatLimiter, async (req, res) => {
             status: 'completed',
             label: 'Preparing answer...',
           });
+        } else if (phase === 'validating') {
+          sendEvent('tool', {
+            toolId: 'code_validation',
+            toolName: 'Code Validator',
+            status: 'running',
+            label: 'Validating generated code...',
+          });
         }
       },
       onToken: (token) => {
         sendEvent('token', { token });
       },
     });
+
+    if (result.validationSummary && !controller.signal.aborted) {
+      sendEvent('tool', {
+        toolId: 'code_validation',
+        toolName: 'Code Validator',
+        status: result.validationSummary.valid ? 'completed' : 'failed',
+        label: result.validationSummary.repaired
+          ? 'Code validated & refined'
+          : result.validationSummary.valid
+            ? 'Code & SVG validated'
+            : 'Validation finished with warnings',
+      });
+    }
 
     if (orchestrated.toolsUsed.length > 0 && !controller.signal.aborted) {
       sendEvent('tool', {
@@ -311,6 +379,19 @@ router.post('/stream', chatLimiter, async (req, res) => {
       });
     }
 
+    const finalToolsUsed = [...orchestrated.toolsUsed];
+    if (result.validationSummary) {
+      finalToolsUsed.push({
+        toolId: 'code_validation',
+        label: result.validationSummary.repaired
+          ? 'Code validated & refined'
+          : result.validationSummary.valid
+            ? 'Code & SVG validated'
+            : 'Validation completed',
+        status: result.validationSummary.valid ? 'completed' : 'failed',
+      });
+    }
+
     const assistantMsgId = crypto.randomUUID();
     db.prepare(`
       INSERT INTO messages (id, conversation_id, role, content, metadata_json)
@@ -323,11 +404,13 @@ router.post('/stream', chatLimiter, async (req, res) => {
         modelId: result.modelId,
         provider: result.provider,
         aiMode: result.aiMode,
+        aiVersion: effectiveAiVersion,
         tokensEstimate: result.tokensEstimate,
         durationMs: Date.now() - startedAt,
-        toolsUsed: orchestrated.toolsUsed,
+        toolsUsed: finalToolsUsed,
         generatedFiles: orchestrated.generatedAssets,
         webSources: orchestrated.webSources,
+        validationSummary: result.validationSummary,
       })
     );
 
@@ -343,10 +426,13 @@ router.post('/stream', chatLimiter, async (req, res) => {
       modelId: result.modelId,
       provider: result.provider,
       aiMode: result.aiMode,
+      aiVersion: effectiveAiVersion,
       tokensEstimate: result.tokensEstimate,
-      toolsUsed: orchestrated.toolsUsed,
+      toolsUsed: finalToolsUsed,
       generatedFiles: orchestrated.generatedAssets,
       webSources: orchestrated.webSources,
+      validationSummary: result.validationSummary,
+      finalContent: result.validationSummary?.repaired ? result.content : undefined,
     });
     res.end();
   } catch (err) {

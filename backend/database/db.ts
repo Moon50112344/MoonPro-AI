@@ -314,6 +314,14 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
       ALTER TABLE conversations ADD COLUMN ai_mode TEXT CHECK (ai_mode IN ('fast', 'thinking'));
     `,
   },
+  {
+    version: 5,
+    name: 'add_ai_version_to_settings_and_conversations',
+    sql: `
+      ALTER TABLE user_settings ADD COLUMN ai_version TEXT NOT NULL DEFAULT 'moonpro-1.0.0';
+      ALTER TABLE conversations ADD COLUMN ai_version TEXT;
+    `,
+  },
 ];
 
 export function initDatabase(customDbPath?: string): Database.Database {

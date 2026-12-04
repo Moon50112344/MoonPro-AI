@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
+import { DEFAULT_AI_VERSION_ID, validateSelectableAiVersion } from '../services/aiVersionRegistry.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -41,6 +42,7 @@ router.get('/', (req, res) => {
       assistantId: r.assistant_id ? String(r.assistant_id) : null,
       versionTier: String(r.version_tier),
       modelId: r.model_id ? String(r.model_id) : null,
+      aiVersion: r.ai_version ? String(r.ai_version) : DEFAULT_AI_VERSION_ID,
       aiMode: r.ai_mode === 'thinking' || r.ai_mode === 'fast' ? String(r.ai_mode) : null,
       isPinned: Boolean(r.is_pinned),
       isArchived: Boolean(r.is_archived),
@@ -54,8 +56,17 @@ router.get('/', (req, res) => {
 
 router.post('/', (req, res) => {
   const db = getDb();
-  const { title, projectId, assistantId, modelId, aiMode } = req.body || {};
+  const { title, projectId, assistantId, modelId, aiMode, aiVersion } = req.body || {};
   const validAiMode = aiMode === 'thinking' || aiMode === 'fast' ? aiMode : null;
+  let validAiVersion: string | null = null;
+  if (aiVersion !== undefined && aiVersion !== null && String(aiVersion).trim() !== '') {
+    const check = validateSelectableAiVersion(String(aiVersion));
+    if (!check.valid) {
+      res.status(403).json({ error: check.error, code: check.code || 'MODEL_VERSION_UNAVAILABLE' });
+      return;
+    }
+    validAiVersion = check.entry.id;
+  }
 
   if (projectId) {
     const owned = db
@@ -81,9 +92,9 @@ router.post('/', (req, res) => {
   const cleanTitle = String(title || 'New Conversation').trim().slice(0, 140) || 'New Conversation';
 
   db.prepare(`
-    INSERT INTO conversations (id, user_id, project_id, assistant_id, title, version_tier, model_id, ai_mode)
-    VALUES (?, ?, ?, ?, ?, 'moonpro', ?, ?)
-  `).run(id, req.authUser!.id, projectId || null, assistantId || null, cleanTitle, modelId || null, validAiMode);
+    INSERT INTO conversations (id, user_id, project_id, assistant_id, title, version_tier, model_id, ai_mode, ai_version)
+    VALUES (?, ?, ?, ?, ?, 'moonpro', ?, ?, ?)
+  `).run(id, req.authUser!.id, projectId || null, assistantId || null, cleanTitle, modelId || null, validAiMode, validAiVersion);
 
   res.status(201).json({
     conversation: {
@@ -93,6 +104,7 @@ router.post('/', (req, res) => {
       assistantId: assistantId || null,
       versionTier: 'moonpro',
       modelId: modelId || null,
+      aiVersion: validAiVersion || DEFAULT_AI_VERSION_ID,
       aiMode: validAiMode,
       isPinned: false,
       isArchived: false,
@@ -125,6 +137,7 @@ router.get('/:id', (req, res) => {
       assistantId: conv.assistant_id ? String(conv.assistant_id) : null,
       versionTier: String(conv.version_tier),
       modelId: conv.model_id ? String(conv.model_id) : null,
+      aiVersion: conv.ai_version ? String(conv.ai_version) : DEFAULT_AI_VERSION_ID,
       aiMode: conv.ai_mode === 'thinking' || conv.ai_mode === 'fast' ? String(conv.ai_mode) : null,
       isPinned: Boolean(conv.is_pinned),
       isArchived: Boolean(conv.is_archived),
@@ -161,14 +174,23 @@ router.patch('/:id', (req, res) => {
   const modelId = req.body.modelId !== undefined ? req.body.modelId : conv.model_id;
   const aiMode =
     req.body.aiMode === 'thinking' || req.body.aiMode === 'fast' ? req.body.aiMode : conv.ai_mode;
+  let aiVersion = conv.ai_version || null;
+  if (req.body.aiVersion !== undefined && req.body.aiVersion !== null && String(req.body.aiVersion).trim() !== '') {
+    const check = validateSelectableAiVersion(String(req.body.aiVersion));
+    if (!check.valid) {
+      res.status(403).json({ error: check.error, code: check.code || 'MODEL_VERSION_UNAVAILABLE' });
+      return;
+    }
+    aiVersion = check.entry.id;
+  }
 
   db.prepare(`
     UPDATE conversations
-    SET title = ?, is_pinned = ?, is_archived = ?, model_id = ?, ai_mode = ?, updated_at = datetime('now')
+    SET title = ?, is_pinned = ?, is_archived = ?, model_id = ?, ai_mode = ?, ai_version = ?, updated_at = datetime('now')
     WHERE id = ? AND user_id = ?
-  `).run(title || 'Untitled Conversation', isPinned, isArchived, modelId || null, aiMode || null, conv.id, req.authUser!.id);
+  `).run(title || 'Untitled Conversation', isPinned, isArchived, modelId || null, aiMode || null, aiVersion, conv.id, req.authUser!.id);
 
-  res.json({ ok: true });
+  res.json({ ok: true, aiVersion: aiVersion || DEFAULT_AI_VERSION_ID });
 });
 
 router.delete('/:id', (req, res) => {

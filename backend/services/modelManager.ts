@@ -66,7 +66,7 @@ function toPublicModelPresentation(
 
   if (lower.includes('qwen3-0.6b') || (modality === 'text' && indexInList === 0)) {
     return {
-      publicName: 'MoonPro AI',
+      publicName: 'MoonPro 1.0.0',
       publicSubtitle:
         publicStatus === 'available'
           ? 'Default assistant model'

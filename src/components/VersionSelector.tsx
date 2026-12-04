@@ -86,8 +86,8 @@ export const VersionSelector: React.FC<VersionSelectorProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative">
-      {/* Custom MoonPro Trigger */}
+    <div ref={containerRef} className="relative min-w-0 max-w-full">
+      {/* Custom MoonPro Product Edition Trigger */}
       <button
         ref={triggerRef}
         id="version-selector"
@@ -95,22 +95,26 @@ export const VersionSelector: React.FC<VersionSelectorProps> = ({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={panelId}
+        aria-label={`MoonPro Edition: ${activeItem?.displayName || 'MoonPro'} (${activeItem?.badgeLabel || 'Available'})`}
+        title={`${activeItem?.displayName || 'MoonPro'} — ${activeItem?.badgeLabel || 'Available'}`}
         onClick={() => {
           setOpen((prev) => !prev);
           setLockedNotice(null);
         }}
-        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0b1120] border border-slate-700/90 hover:border-[#3b82f6]/70 text-xs font-medium text-white transition-all mp-interactive-btn focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/50"
+        className="h-9 box-border inline-flex items-center justify-between gap-2 px-2.5 sm:px-3 rounded-lg bg-[#0b1120] border border-slate-700/90 hover:border-[#3b82f6]/70 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/45 focus:border-[#3b82f6] text-xs font-medium text-white min-w-0 max-w-full overflow-hidden transition-colors mp-interactive-btn"
       >
-        <MoonStudioLogo size="sm" />
-        <span className="flex items-center gap-1.5">
-          <MoonProWordmark className="font-semibold text-xs" />
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-medium text-emerald-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-            <span>{activeItem?.badgeLabel || 'Available'}</span>
+        <span className="flex items-center gap-2 min-w-0">
+          <MoonStudioLogo size="xs" />
+          <span className="truncate font-semibold text-xs leading-none">
+            <MoonProWordmark />
+          </span>
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-medium text-emerald-300 leading-none shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+            <span className="hidden min-[430px]:inline truncate">{activeItem?.badgeLabel || 'Available'}</span>
           </span>
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
           aria-hidden="true"
         />
       </button>

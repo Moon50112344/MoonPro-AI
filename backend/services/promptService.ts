@@ -50,11 +50,51 @@ export function loadSystemPrompt(customPath?: string): PromptState {
   return cachedPrompt;
 }
 
-export function getSystemPrompt(): PromptState {
+export function getSystemPrompt(customPath?: string): PromptState {
+  if (customPath) {
+    return loadVersionedPrompt(customPath);
+  }
   if (!cachedPrompt) {
     return loadSystemPrompt();
   }
   return cachedPrompt;
+}
+
+const versionPromptCache = new Map<string, PromptState>();
+
+export function loadVersionedPrompt(promptPath: string): PromptState {
+  const existing = versionPromptCache.get(promptPath);
+  if (existing && fs.existsSync(promptPath)) {
+    return existing;
+  }
+  if (!fs.existsSync(promptPath)) {
+    throw new Error(`Version system prompt file is missing at ${promptPath}`);
+  }
+  const raw = fs.readFileSync(promptPath, 'utf8');
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length < 40) {
+    throw new Error(`Version system prompt file is empty or invalid at ${promptPath}`);
+  }
+  const state: PromptState = {
+    content: raw,
+    versionHash: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12),
+    loadedAt: new Date().toISOString(),
+    reloadCount: (existing?.reloadCount || 0) + 1,
+    byteLength: Buffer.byteLength(raw, 'utf8'),
+    lineCount: raw.split('\n').length,
+  };
+  versionPromptCache.set(promptPath, state);
+  return state;
+}
+
+export function getSystemPromptForAiVersion(aiVersionId: string): PromptState {
+  if (aiVersionId === 'moonpro-1.0.1') {
+    const v101Path = `${PATHS.aiDir}/prompt-1.0.1.txt`;
+    if (fs.existsSync(v101Path)) {
+      return loadVersionedPrompt(v101Path);
+    }
+  }
+  return getSystemPrompt();
 }
 
 export function updateSystemPrompt(newContent: string, adminUserId: string, customPath?: string): PromptState {

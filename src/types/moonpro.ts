@@ -151,8 +151,39 @@ export interface BootstrapStatusSnapshot {
   updatedAt: string;
 }
 
+export type AiVersionAvailability =
+  | 'available'
+  | 'coming_soon'
+  | 'locked'
+  | 'unavailable'
+  | 'category_heading';
+
+export interface AiVersionEntry {
+  id: string;
+  display_name: string;
+  version: string;
+  tier: 'moonpro' | 'moonpro_plus' | 'moonpro_plusplus';
+  category_heading: 'MOONPRO' | 'MOONPRO+' | 'MOONPRO++';
+  is_category_heading: boolean;
+  availability: AiVersionAvailability;
+  availability_label: string;
+  description: string;
+  selectable: boolean;
+  tool_permissions: string[];
+  capabilities: {
+    selectable: boolean;
+    chat_inference: boolean;
+    web_research: boolean;
+    mandatory_creative_research: boolean;
+    multi_tool_orchestration: boolean;
+    output_validation: boolean;
+    file_generation: boolean;
+  };
+}
+
 export interface CapabilitySnapshot {
   versions: VersionEntitlement[];
+  aiVersions?: AiVersionEntry[];
   capabilities: CapabilityEntry[];
   hardware: HardwareProfile;
   models: LocalModelRecord[];
@@ -179,6 +210,7 @@ export interface ConversationSummary {
   assistantId: string | null;
   versionTier: string;
   modelId: string | null;
+  aiVersion?: string | null;
   aiMode?: AiMode | null;
   isPinned: boolean;
   isArchived: boolean;
@@ -262,6 +294,7 @@ export interface UserSettings {
   theme: 'dark' | 'light';
   language: string;
   preferredModelId: string | null;
+  aiVersion?: string;
   aiMode?: AiMode;
   memoryEnabled: boolean;
   memoryPrivacyMode: string;

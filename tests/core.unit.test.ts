@@ -16,7 +16,12 @@ import {
   resolveEffectiveModelSource,
   validateGgufFile,
 } from '../backend/services/modelBootstrapService.ts';
-import { loadSystemPrompt } from '../backend/services/promptService.ts';
+import {
+  AI_VERSION_REGISTRY,
+  getRegistryEntryWithPrompt,
+  validateSelectableAiVersion,
+} from '../backend/services/aiVersionRegistry.ts';
+import { getSystemPromptForAiVersion, loadSystemPrompt } from '../backend/services/promptService.ts';
 import { execFileSync } from 'node:child_process';
 import { evaluateCalculation, evaluateDateCalculation, tryDetectAndCalculateFromPrompt } from '../services/calculator/index.ts';
 import { analyzeDataset, runIsolatedPythonAnalysis } from '../services/data-analysis/index.ts';
@@ -32,6 +37,8 @@ import { checkTesseractHealth, extractTextWithOcr } from '../services/ocr/index.
 import { closeDatabase, initDatabase } from '../backend/database/db.ts';
 import { detectFileGenerationIntent } from '../services/file-generation/llmContentGenerator.ts';
 import { createThinkTagStripper } from '../services/text-engine/index.ts';
+import { validateAndSanitizeOutput, validateHtmlSvgBlock, validatePythonCodeSyntax } from '../services/text-engine/outputValidator.ts';
+import { analyzePromptFor101 } from '../services/text-engine/toolOrchestrator.ts';
 import { searchPublicWebWithMeta, shouldUseWebSearch } from '../services/web-research/index.ts';
 
 test('password hashing uses salt and verifies securely', () => {
@@ -413,4 +420,79 @@ test('public web search retrieves real results cleanly via DuckDuckGo Lite / Wik
   } else {
     assert.ok(typeof res.errorMessage === 'string' && res.errorMessage.length > 0);
   }
+});
+
+test('AI Version Registry contains all 34 entries in exact order with only 1.0.0 and 1.0.1 selectable', () => {
+  assert.equal(AI_VERSION_REGISTRY.length, 34);
+  const expectedIds = [
+    'heading-moonpro',
+    'moonpro-1.0.0', 'moonpro-1.0.1', 'moonpro-1.0.2', 'moonpro-1.0.3', 'moonpro-1.0.4',
+    'moonpro-1.0.5', 'moonpro-1.0.6', 'moonpro-1.0.7', 'moonpro-1.0.8', 'moonpro-1.0.9', 'moonpro-1.1.0',
+    'heading-moonpro-plus',
+    'moonpro-1.1.1', 'moonpro-1.1.2', 'moonpro-1.1.3', 'moonpro-1.1.4', 'moonpro-1.1.5',
+    'moonpro-1.1.6', 'moonpro-1.1.7', 'moonpro-1.1.8', 'moonpro-1.1.9', 'moonpro-1.2.0',
+    'heading-moonpro-plusplus',
+    'moonpro-1.2.1', 'moonpro-1.2.2', 'moonpro-1.2.3', 'moonpro-1.2.4', 'moonpro-1.2.5',
+    'moonpro-1.2.6', 'moonpro-1.2.7', 'moonpro-1.2.8', 'moonpro-1.2.9', 'moonpro-1.3.0',
+  ];
+  assert.deepEqual(AI_VERSION_REGISTRY.map((e) => e.id), expectedIds);
+
+  const selectable = AI_VERSION_REGISTRY.filter((e) => e.capabilities.selectable).map((e) => e.id);
+  assert.deepEqual(selectable, ['moonpro-1.0.0', 'moonpro-1.0.1']);
+
+  assert.equal(validateSelectableAiVersion('moonpro-1.0.0').valid, true);
+  assert.equal(validateSelectableAiVersion('moonpro-1.0.1').valid, true);
+  assert.equal(validateSelectableAiVersion('moonpro-1.0.2').valid, false);
+  assert.equal(validateSelectableAiVersion('moonpro-1.1.5').valid, false);
+  assert.equal(validateSelectableAiVersion('moonpro-1.3.0').valid, false);
+  assert.equal(validateSelectableAiVersion('heading-moonpro').valid, false);
+});
+
+test('MoonPro 1.0.0 and MoonPro 1.0.1 load independent prompts and distinct configurations', () => {
+  const p100 = loadSystemPrompt();
+  const p101 = getSystemPromptForAiVersion('moonpro-1.0.1');
+  assert.notEqual(p100.versionHash, p101.versionHash);
+  assert.ok(p101.content.includes('MoonPro 1.0.1'));
+
+  const e100 = getRegistryEntryWithPrompt('moonpro-1.0.0');
+  const e101 = getRegistryEntryWithPrompt('moonpro-1.0.1');
+  assert.equal(e100.system_prompt_id, 'default_1_0_0');
+  assert.equal(e101.system_prompt_id, 'upgraded_1_0_1');
+  assert.equal(e100.capabilities.output_validation, false);
+  assert.equal(e101.capabilities.output_validation, true);
+  assert.equal(e101.capabilities.mandatory_creative_research, true);
+  assert.ok(e101.tool_permissions.length > e100.tool_permissions.length);
+});
+
+test('MoonPro 1.0.1 intent analyzer classifies HTML/SVG creative prompts, enables web search, and avoids file gen', () => {
+  const prompt = 'Create a beautiful HTML fish illustration using SVG only. Do not use icons.';
+  const analysis = analyzePromptFor101(prompt, {
+    hasFileIntent: Boolean(detectFileGenerationIntent(prompt)),
+  });
+  assert.equal(analysis.taskCategory, 'creative_svg_html');
+  assert.ok(analysis.restrictions.includes('svgOnly'));
+  assert.ok(analysis.restrictions.includes('noIcons'));
+  assert.ok(analysis.restrictions.includes('noEmoji'));
+  assert.equal(analysis.needsWebSearch, true);
+  assert.equal(detectFileGenerationIntent(prompt), null);
+});
+
+test('outputValidator verifies HTML/SVG structure, strips icons/emojis, and validates Python syntax', () => {
+  const broken = 'Here is the fish:\n```html\n<link rel="stylesheet" href="https://cdn.example/font-awesome.css" />\n<svg><circle cx="50" cy="50" r="20" /><text>🐟</text>\n```';
+  const sanitized = validateAndSanitizeOutput(broken, {
+    taskCategory: 'creative_svg_html',
+    restrictions: ['svgOnly', 'noIcons', 'noEmoji'],
+  });
+  assert.equal(sanitized.report.repaired, true);
+  assert.equal(sanitized.report.valid, true);
+  assert.ok(!sanitized.content.includes('font-awesome'));
+  assert.ok(!sanitized.content.includes('🐟'));
+  assert.ok(sanitized.content.includes('</svg>'));
+  assert.ok(sanitized.content.includes('</html>'));
+
+  const missingShapes = validateHtmlSvgBlock('<svg viewBox="0 0 100 100"></svg>', { svgOnly: true, noIcons: true });
+  assert.ok(missingShapes.some((msg) => msg.includes('geometry primitives')));
+
+  assert.equal(validatePythonCodeSyntax('x = 1 + 2\nprint(x)\n').length, 0);
+  assert.ok(validatePythonCodeSyntax('def broken(:\n  pass\n').length > 0);
 });

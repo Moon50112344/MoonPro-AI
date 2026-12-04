@@ -48,6 +48,8 @@ interface ChatViewProps {
   snapshot: CapabilitySnapshot | null;
   selectedModelId: string;
   onSelectModelId: (id: string) => void;
+  selectedAiVersion: string;
+  onSelectAiVersion: (versionId: string) => void;
   aiMode: AiMode;
   onSelectAiMode: (mode: AiMode) => void;
   onOpenAdminConsole?: () => void;
@@ -73,6 +75,7 @@ interface PendingTurn {
     conversationId: string | null;
     message: string;
     modelId: string | null;
+    aiVersion: string;
     aiMode: AiMode;
     versionTier: string;
     attachmentIds: string[];
@@ -109,8 +112,8 @@ function friendlyErrorBanner(err: { code: string; error: string; remediation?: s
   }
   if (err.code === 'MODEL_UNAVAILABLE' || err.code === 'SERVICE_OFFLINE') {
     return {
-      title: 'MoonPro AI Temporarily Unavailable',
-      body: 'MoonPro AI is temporarily unavailable while the assistant service finishes starting.',
+      title: 'MoonPro Assistant Temporarily Unavailable',
+      body: 'MoonPro is temporarily unavailable while the assistant service finishes starting.',
       remediation: 'Wait a few seconds and select Retry.',
     };
   }
@@ -143,6 +146,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   snapshot,
   selectedModelId,
   onSelectModelId,
+  selectedAiVersion,
+  onSelectAiVersion,
   aiMode,
   onSelectAiMode,
   onOpenAdminConsole,
@@ -305,6 +310,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             status: 'completed',
             assistantMessageId: done.messageId,
             targetConversationId: done.conversationId,
+            assistantContent: done.finalContent ?? t.assistantContent,
             generatedFiles: done.generatedFiles || [],
             webSources: done.webSources || [],
           }));
@@ -381,6 +387,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       conversationId: conversation?.id || null,
       message: trimmed,
       modelId: selectedModelId || null,
+      aiVersion: selectedAiVersion,
       aiMode,
       versionTier: selectedVersion,
       attachmentIds,
@@ -417,6 +424,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           conversationId: turn.targetConversationId || turn.retryPayload.conversationId,
           message: '',
           modelId: selectedModelId || turn.retryPayload.modelId,
+          aiVersion: selectedAiVersion || turn.retryPayload.aiVersion,
           aiMode,
           versionTier: selectedVersion,
           attachmentIds: [],
@@ -425,6 +433,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       : {
           ...turn.retryPayload,
           modelId: selectedModelId || turn.retryPayload.modelId,
+          aiVersion: selectedAiVersion || turn.retryPayload.aiVersion,
           aiMode,
           versionTier: selectedVersion,
         };
@@ -453,6 +462,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       conversationId: conversation.id,
       message: '',
       modelId: selectedModelId || null,
+      aiVersion: selectedAiVersion,
       aiMode,
       versionTier: selectedVersion,
       attachmentIds: [],
@@ -484,6 +494,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       conversationId: conversation.id,
       message: '',
       modelId: selectedModelId || null,
+      aiVersion: selectedAiVersion,
       aiMode,
       versionTier: selectedVersion,
       attachmentIds: [],
@@ -604,8 +615,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }}
     >
       {/* Chat Toolbar */}
-      <div className="min-h-14 py-2 px-4 sm:px-6 border-b border-[var(--mp-border)] flex flex-wrap items-center justify-between gap-2.5 shrink-0 bg-[var(--mp-surface)]/50">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <div className="min-h-[52px] py-2 px-3 sm:px-6 border-b border-[var(--mp-border)] flex flex-wrap items-center justify-between gap-2 shrink-0 bg-[var(--mp-surface)]/50">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           {/* Custom MoonPro Version Selector */}
           <VersionSelector
             versions={versions}
@@ -613,10 +624,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onSelectVersion={(vid) => setSelectedVersion(vid)}
           />
 
-          {/* Friendly Custom Model Selector */}
+          {/* Custom MoonPro AI Version Modal Selector */}
           <ModelSelector
             id="model-selector"
-            ariaLabel="AI Assistant Model"
+            ariaLabel="AI Version Selector"
+            aiVersions={snapshot?.aiVersions}
+            selectedAiVersion={selectedAiVersion}
+            onSelectAiVersion={onSelectAiVersion}
             models={textModels}
             selectedModelId={selectedModelId}
             onSelectModelId={onSelectModelId}
@@ -626,12 +640,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           <button
+            id="ai-tools-toggle"
             type="button"
             onClick={() => setShowToolsDrawer((s) => !s)}
             aria-expanded={showToolsDrawer}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0 mp-interactive-btn"
+            className="h-9 box-border inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-lg bg-[#0b1120] border border-slate-700/90 hover:border-[#3b82f6]/70 focus:outline-none focus:ring-2 focus:ring-[#3b82f6]/45 text-xs font-medium text-slate-200 hover:text-white whitespace-nowrap shrink-0 transition-colors mp-interactive-btn"
           >
-            <Wrench className="w-3.5 h-3.5 text-[#60a5fa]" aria-hidden="true" />
+            <Wrench className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" aria-hidden="true" />
             <span>AI Tools</span>
           </button>
         </div>
@@ -701,7 +716,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               )}
               <div className="flex-1 min-w-0">
                 <span className="font-semibold">
-                  {isBootstrapping ? 'MoonPro AI is initializing.' : 'MoonPro AI is temporarily unavailable.'}
+                  {isBootstrapping ? 'MoonPro 1.0.0 is initializing.' : 'MoonPro 1.0.0 is temporarily unavailable.'}
                 </span>
                 {isBootstrapping && bootstrap && bootstrap.progressPercent > 0 && (
                   <div className="mt-2 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">

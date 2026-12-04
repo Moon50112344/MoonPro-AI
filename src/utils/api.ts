@@ -142,7 +142,7 @@ export async function streamSseRequest(
   body: Record<string, unknown>,
   handlers: {
     signal?: AbortSignal;
-    onMeta?: (data: { conversationId: string; userMessageId?: string | null; aiMode?: AiMode }) => void;
+    onMeta?: (data: { conversationId: string; userMessageId?: string | null; aiMode?: AiMode; aiVersion?: string }) => void;
     onTool?: (data: ToolProgressEvent) => void;
     onToken?: (token: string) => void;
     onDone?: (data: {
@@ -150,8 +150,10 @@ export async function streamSseRequest(
       messageId: string;
       modelId: string;
       aiMode?: AiMode;
+      aiVersion?: string;
       generatedFiles?: GeneratedAssetRecord[];
       webSources?: WebSourceCitation[];
+      finalContent?: string;
     }) => void;
     onError?: (err: { code: string; error: string; remediation?: string; conversationId?: string }) => void;
   }

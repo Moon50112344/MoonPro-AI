@@ -1,6 +1,10 @@
 import { getConfig } from '../../backend/config/env.ts';
+import {
+  DEFAULT_AI_VERSION_ID,
+  getRegistryEntryWithPrompt,
+} from '../../backend/services/aiVersionRegistry.ts';
 import { listModels, type LocalModelRecord } from '../../backend/services/modelManager.ts';
-import { getSystemPrompt } from '../../backend/services/promptService.ts';
+import { validateAndSanitizeOutput, type ValidationReport } from './outputValidator.ts';
 
 export type AiMode = 'fast' | 'thinking';
 
@@ -13,6 +17,9 @@ export interface StreamChatOptions {
   messages: ChatMessageInput[];
   modelId?: string | null;
   aiMode?: AiMode;
+  aiVersion?: string | null;
+  taskCategory?: string;
+  taskRestrictions?: string[];
   projectInstructions?: string;
   assistantInstructions?: string;
   memoryContext?: string[];
@@ -21,7 +28,7 @@ export interface StreamChatOptions {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
-  onReasoningProgress?: (phase: 'analyzing' | 'preparing') => void;
+  onReasoningProgress?: (phase: 'analyzing' | 'preparing' | 'validating') => void;
   onToken: (token: string) => void;
 }
 
@@ -30,7 +37,9 @@ export interface StreamChatResult {
   modelId: string;
   provider: string;
   aiMode: AiMode;
+  aiVersion: string;
   tokensEstimate: number;
+  validationSummary?: ValidationReport;
 }
 
 export class InferenceUnavailableError extends Error {
@@ -116,10 +125,16 @@ export function createThinkTagStripper() {
   };
 }
 
-function buildFinalMessages(options: StreamChatOptions): ChatMessageInput[] {
-  const systemPrompt = getSystemPrompt();
+function buildFinalMessages(options: StreamChatOptions) {
+  const versionEntry = getRegistryEntryWithPrompt(options.aiVersion || DEFAULT_AI_VERSION_ID);
   const mode: AiMode = options.aiMode === 'thinking' ? 'thinking' : 'fast';
-  const sections: string[] = [systemPrompt.content];
+  const sections: string[] = [versionEntry.system_prompt];
+
+  if (versionEntry.id === 'moonpro-1.0.1') {
+    sections.push(
+      `## Active AI Version: ${versionEntry.display_name}\nDetected Task Category: ${options.taskCategory || 'general_qa'}${options.taskRestrictions?.length ? `\nStrict Constraints: ${options.taskRestrictions.join(', ')}` : ''}`
+    );
+  }
 
   if (mode === 'thinking') {
     sections.push(
@@ -183,24 +198,58 @@ function buildFinalMessages(options: StreamChatOptions): ChatMessageInput[] {
   let conversation = options.messages.filter((m) => m.role !== 'system');
 
   if (webToolResults.length > 0 && conversation.length > 0) {
-    // Compact code blocks in earlier turns so prior coding examples do not cause small local models to output search code
+    // Compact code blocks in earlier turns so prior coding examples do not bias small local models
     const prior = conversation.slice(0, -1).map((m) => ({
       ...m,
       content: m.content.replace(/```[\s\S]*?```/g, '[code block omitted]'),
     }));
     const last = conversation[conversation.length - 1];
     const webBlock = webToolResults.map((t) => t.summary).join('\n\n');
+    const hasRetrievedUrls = /https?:\/\/[^\s)]+/i.test(webBlock);
+
+    const isCreativeSvg101 = versionEntry.id === 'moonpro-1.0.1' && options.taskCategory === 'creative_svg_html';
+    const userGroundingTask = isCreativeSvg101
+      ? hasRetrievedUrls
+        ? `Task:
+1. Start with a brief **Research Summary** (2-3 bullets) referencing real facts from the retrieved URLs above using exact clickable Markdown links [Title](real-url). Never write placeholder text like "[Source Title](URL)".
+2. Immediately provide ONE complete, self-contained HTML5 document inside a \`\`\`html code block containing a rich, clean inline <svg viewBox="0 0 800 500" ...> illustration crafted strictly with vector geometry (<defs>, <linearGradient>, <path>, <ellipse>, <circle>, fins, scales/details).
+3. Do NOT import icon libraries (no FontAwesome, Lucide, Heroicons), do NOT use emojis, and do NOT write Python web-search scripts.`
+        : `Task:
+1. Note briefly that live web search returned 0 matching URLs for this query (do NOT invent or write placeholder links like [Source Title](URL)).
+2. Immediately provide ONE complete, self-contained HTML5 document inside a \`\`\`html code block containing a rich, clean inline <svg viewBox="0 0 800 500" ...> illustration crafted strictly with vector geometry (<defs>, <linearGradient>, <path>, <ellipse>, <circle>, fins, scales/details).
+3. Do NOT import icon libraries (no FontAwesome, Lucide, Heroicons), do NOT use emojis, and do NOT write Python web-search scripts.`
+      : hasRetrievedUrls
+        ? `Task: Write a clear, natural-language answer based strictly on the retrieved web sources above. Do NOT write Python scripts or code to search the web. Summarize verified findings, clearly note anything unverified or partial, and cite exact clickable Markdown links using real URLs from above.`
+        : `Task: Write a clear, honest answer noting that no live web pages matched the search query. Do NOT invent URLs or placeholder links.`;
+
     const groundedLast: ChatMessageInput = {
       role: last.role,
       content:
         last.role === 'user'
-          ? `MoonPro has ALREADY searched the web and retrieved these live public sources:\n\n${webBlock}\n\n---\nUser request: ${last.content}\n\nTask: Write a clear, natural-language answer based strictly on the retrieved web sources above. Do NOT write Python scripts or code to search the web. Summarize verified findings, clearly note anything unverified or partial, and cite exact clickable Markdown links [Source Title](URL).`
+          ? `MoonPro has ALREADY searched the web and retrieved these live public sources:\n\n${webBlock}\n\n---\nUser request: ${last.content}\n\n${userGroundingTask}`
           : last.content,
     };
     conversation = [...prior.slice(-4), groundedLast];
+  } else if (
+    versionEntry.id === 'moonpro-1.0.1' &&
+    options.taskCategory === 'creative_svg_html' &&
+    conversation.length > 0 &&
+    conversation[conversation.length - 1].role === 'user'
+  ) {
+    const last = conversation[conversation.length - 1];
+    conversation = [
+      ...conversation.slice(0, -1),
+      {
+        role: 'user',
+        content: `${last.content}\n\nOutput a complete self-contained HTML5 document inside a \`\`\`html fenced code block with an inline <svg viewBox="0 0 800 500" ...> vector artwork. Use zero external icon libraries and zero emojis.`,
+      },
+    ];
   }
 
-  return [systemMessage, ...conversation];
+  return {
+    versionEntry,
+    finalMessages: [systemMessage, ...conversation],
+  };
 }
 
 export async function selectActiveTextModel(requestedModelId?: string | null): Promise<LocalModelRecord> {
@@ -300,11 +349,74 @@ async function runQuickSynthesisFallback(options: {
   return (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 }
 
+async function runCodeRepairFallback(options: {
+  model: LocalModelRecord;
+  draftContent: string;
+  issues: string[];
+  taskCategory?: string;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const cfg = getConfig();
+  const isSvgHtml = options.taskCategory === 'creative_svg_html';
+  const repairMessages: ChatMessageInput[] = [
+    {
+      role: 'system',
+      content: isSvgHtml
+        ? 'Repair the HTML and SVG code response. Preserve any verified Research Summary links [Title](URL) at the top, and ensure the response contains ONE complete, self-contained HTML5 document inside a ```html fenced block with an inline <svg viewBox="0 0 800 500"> vector illustration using layered <path>, <ellipse>, <circle>, and <defs> gradients. Remove all icon libraries and emojis.'
+        : 'Repair the code defects listed below. Return the corrected Markdown response preserving verified links and ensuring all fenced code blocks have valid syntax.',
+    },
+    {
+      role: 'user',
+      content: `Fix these validation issues:\n- ${options.issues.join('\n- ')}\n\nOriginal draft:\n${options.draftContent.slice(0, 4500)}`,
+    },
+  ];
+
+  if (options.model.provider === 'ollama') {
+    const baseUrl = options.model.endpointUrl || cfg.ollamaUrl;
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: options.signal,
+      body: JSON.stringify({
+        model: options.model.name,
+        messages: repairMessages,
+        stream: false,
+        think: false,
+        options: { temperature: 0.2, num_predict: 1800 },
+      }),
+    });
+    if (!res.ok) return '';
+    const data = (await res.json()) as { message?: { content?: string } };
+    return (data.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  }
+
+  const baseUrl = options.model.endpointUrl || cfg.llamacppUrl;
+  const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: options.signal,
+    body: JSON.stringify({
+      model: options.model.name,
+      messages: repairMessages,
+      stream: false,
+      temperature: 0.2,
+      top_p: 0.9,
+      max_tokens: 1800,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+  });
+  if (!res.ok) return '';
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
 export async function streamLocalChat(options: StreamChatOptions): Promise<StreamChatResult> {
   const model = await selectActiveTextModel(options.modelId);
   const cfg = getConfig();
   const aiMode: AiMode = options.aiMode === 'thinking' ? 'thinking' : 'fast';
-  const finalMessages = buildFinalMessages(options);
+  const { versionEntry, finalMessages } = buildFinalMessages(options);
 
   const totalChars = finalMessages.reduce((acc, m) => acc + m.content.length, 0);
   const approxTokens = Math.ceil(totalChars / 3.8);
@@ -317,13 +429,19 @@ export async function streamLocalChat(options: StreamChatOptions): Promise<Strea
     );
   }
 
-  const temp =
-    options.temperature ?? (aiMode === 'thinking' ? Math.min(0.4, model.config.temperature ?? 0.35) : 0.6);
-  const maxTokens =
-    options.maxTokens ??
-    (aiMode === 'thinking'
-      ? Math.max(model.config.max_tokens ?? 2048, 3072)
-      : Math.min(model.config.max_tokens ?? 1400, 1400));
+  const versionTemp =
+    aiMode === 'thinking'
+      ? Math.min(versionEntry.inference_config.thinkingTemperature, model.config.temperature ?? versionEntry.inference_config.thinkingTemperature)
+      : versionEntry.inference_config.fastTemperature;
+  const versionMaxTokens =
+    aiMode === 'thinking'
+      ? Math.max(model.config.max_tokens ?? versionEntry.inference_config.thinkingMaxTokens, versionEntry.inference_config.thinkingMaxTokens)
+      : versionEntry.id === 'moonpro-1.0.1'
+        ? Math.max(model.config.max_tokens ?? versionEntry.inference_config.fastMaxTokens, versionEntry.inference_config.fastMaxTokens)
+        : Math.min(model.config.max_tokens ?? 1400, 1400);
+
+  const temp = options.temperature ?? versionTemp;
+  const maxTokens = options.maxTokens ?? versionMaxTokens;
 
   let fullContent = '';
   let notifiedAnalyzing = false;
@@ -346,8 +464,8 @@ export async function streamLocalChat(options: StreamChatOptions): Promise<Strea
     }
   };
 
-  // Timeout bounded by mode
-  const timeoutMs = aiMode === 'thinking' ? 120_000 : 65_000;
+  // Timeout bounded by mode (generous for CPU-bound local GGUF generation of complete code artifacts)
+  const timeoutMs = aiMode === 'thinking' ? 210_000 : 120_000;
   const timeoutController = new AbortController();
   const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
   const combinedSignal = options.signal
@@ -521,23 +639,72 @@ export async function streamLocalChat(options: StreamChatOptions): Promise<Strea
         }
       }
     }
+
+    if (!fullContent.trim()) {
+      throw new InferenceUnavailableError(
+        'EMPTY_RESPONSE',
+        'Local model returned an empty response.',
+        'Retry the prompt or inspect local inference server logs.'
+      );
+    }
+
+    let validationSummary: ValidationReport | undefined;
+    if (
+      versionEntry.capabilities.output_validation &&
+      (options.taskCategory === 'creative_svg_html' || options.taskCategory === 'code_generation')
+    ) {
+      let checked = validateAndSanitizeOutput(fullContent, {
+        taskCategory: options.taskCategory,
+        restrictions: options.taskRestrictions,
+      });
+
+      if (!checked.report.valid) {
+        options.onReasoningProgress?.('validating');
+        try {
+          const repairedRaw = await runCodeRepairFallback({
+            model,
+            draftContent: checked.content,
+            issues: checked.report.issues,
+            taskCategory: options.taskCategory,
+            signal: combinedSignal,
+          });
+          if (repairedRaw) {
+            const rechecked = validateAndSanitizeOutput(repairedRaw, {
+              taskCategory: options.taskCategory,
+              restrictions: options.taskRestrictions,
+            });
+            checked = {
+              content: rechecked.content,
+              report: {
+                ...rechecked.report,
+                repaired: true,
+                sanitizerNotes: [
+                  ...checked.report.sanitizerNotes,
+                  'Applied targeted syntax/structure repair pass.',
+                  ...rechecked.report.sanitizerNotes,
+                ],
+              },
+            };
+          }
+        } catch {
+          // Keep sanitized content even if repair attempt timed out
+        }
+      }
+
+      fullContent = checked.content;
+      validationSummary = checked.report;
+    }
+
+    return {
+      content: fullContent,
+      modelId: model.id,
+      provider: model.provider,
+      aiMode,
+      aiVersion: versionEntry.id,
+      tokensEstimate: Math.ceil((totalChars + fullContent.length) / 3.8),
+      validationSummary,
+    };
   } finally {
     clearTimeout(timer);
   }
-
-  if (!fullContent.trim()) {
-    throw new InferenceUnavailableError(
-      'EMPTY_RESPONSE',
-      'Local model returned an empty response.',
-      'Retry the prompt or inspect local inference server logs.'
-    );
-  }
-
-  return {
-    content: fullContent,
-    modelId: model.id,
-    provider: model.provider,
-    aiMode,
-    tokensEstimate: Math.ceil((totalChars + fullContent.length) / 3.8),
-  };
 }

@@ -12,6 +12,11 @@ import { getDb } from '../database/db.ts';
 import { requireAuth } from '../middleware/authMiddleware.ts';
 import { sanitizeFilename } from '../security/auth.ts';
 import { createRateLimiter } from '../security/rateLimit.ts';
+import {
+  DEFAULT_AI_VERSION_ID,
+  looksLikeAiVersionIdentifier,
+  validateSelectableAiVersion,
+} from '../services/aiVersionRegistry.ts';
 import { getCapabilitySnapshot, isVersionUnlocked } from '../services/capabilityService.ts';
 import { getJob } from '../services/jobService.ts';
 import { listModels } from '../services/modelManager.ts';
@@ -45,11 +50,31 @@ router.get('/tools', requireAuth, async (_req, res) => {
 });
 
 router.post('/chat', requireAuth, apiLimiter, async (req, res) => {
-  const { message, modelId, stream = false, conversationId, versionTier = 'moonpro' } = req.body || {};
+  const { message, modelId, aiVersion, stream = false, conversationId, versionTier = 'moonpro' } = req.body || {};
   if (!isVersionUnlocked(String(versionTier))) {
     res.status(403).json({ error: `Version ${versionTier} is locked.`, code: 'VERSION_LOCKED' });
     return;
   }
+
+  const rawRequestedVersion =
+    aiVersion !== undefined && aiVersion !== null && String(aiVersion).trim() !== ''
+      ? String(aiVersion)
+      : looksLikeAiVersionIdentifier(modelId)
+        ? String(modelId)
+        : null;
+
+  if (rawRequestedVersion) {
+    const check = validateSelectableAiVersion(rawRequestedVersion);
+    if (!check.valid) {
+      res.status(403).json({ error: check.error, code: check.code || 'MODEL_VERSION_UNAVAILABLE' });
+      return;
+    }
+  }
+  const effectiveAiVersion = rawRequestedVersion
+    ? validateSelectableAiVersion(rawRequestedVersion).entry.id
+    : DEFAULT_AI_VERSION_ID;
+  const effectiveModelId = modelId && !looksLikeAiVersionIdentifier(String(modelId)) ? String(modelId) : null;
+
   if (!message || !String(message).trim()) {
     res.status(400).json({ error: 'message is required.', code: 'VALIDATION_ERROR' });
     return;
@@ -58,12 +83,13 @@ router.post('/chat', requireAuth, apiLimiter, async (req, res) => {
   const db = getDb();
   const convId = conversationId ? String(conversationId) : crypto.randomUUID();
   if (!conversationId) {
-    db.prepare('INSERT INTO conversations (id, user_id, title, version_tier, model_id) VALUES (?, ?, ?, ?, ?)').run(
+    db.prepare('INSERT INTO conversations (id, user_id, title, version_tier, model_id, ai_version) VALUES (?, ?, ?, ?, ?, ?)').run(
       convId,
       req.authUser!.id,
       String(message).slice(0, 60),
       'moonpro',
-      modelId || null
+      effectiveModelId,
+      effectiveAiVersion
     );
   }
 
@@ -73,12 +99,13 @@ router.post('/chat', requireAuth, apiLimiter, async (req, res) => {
     try {
       const result = await streamLocalChat({
         messages: [{ role: 'user', content: String(message) }],
-        modelId: modelId ? String(modelId) : null,
+        modelId: effectiveModelId,
+        aiVersion: effectiveAiVersion,
         onToken: (token) => {
           res.write(`data: ${JSON.stringify({ token })}\n\n`);
         },
       });
-      res.write(`data: ${JSON.stringify({ done: true, conversationId: convId, modelId: result.modelId })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, conversationId: convId, modelId: result.modelId, aiVersion: effectiveAiVersion })}\n\n`);
       res.end();
     } catch (err) {
       const code = err instanceof InferenceUnavailableError ? err.code : 'INFERENCE_ERROR';
@@ -91,12 +118,14 @@ router.post('/chat', requireAuth, apiLimiter, async (req, res) => {
   try {
     const result = await streamLocalChat({
       messages: [{ role: 'user', content: String(message) }],
-      modelId: modelId ? String(modelId) : null,
+      modelId: effectiveModelId,
+      aiVersion: effectiveAiVersion,
       onToken: () => {},
     });
     res.json({
       conversationId: convId,
       modelId: result.modelId,
+      aiVersion: effectiveAiVersion,
       provider: result.provider,
       content: result.content,
       tokensEstimate: result.tokensEstimate,

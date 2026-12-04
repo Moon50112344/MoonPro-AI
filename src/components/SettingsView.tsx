@@ -55,6 +55,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [theme, setTheme] = useState<'dark' | 'light'>(settings?.theme || 'dark');
   const [language, setLanguage] = useState(settings?.language || 'en');
   const [preferredModelId, setPreferredModelId] = useState(settings?.preferredModelId || '');
+  const [aiVersion, setAiVersion] = useState(settings?.aiVersion || 'moonpro-1.0.0');
   const [aiMode, setAiMode] = useState<AiMode>(settings?.aiMode === 'thinking' ? 'thinking' : 'fast');
   const [memoryEnabled, setMemoryEnabled] = useState(settings?.memoryEnabled ?? true);
   const [memoryPrivacyMode, setMemoryPrivacyMode] = useState(settings?.memoryPrivacyMode || 'standard');
@@ -121,6 +122,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         theme,
         language,
         preferredModelId: preferredModelId || null,
+        aiVersion,
         aiMode,
         memoryEnabled,
         memoryPrivacyMode,
@@ -300,10 +302,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div>
-                <label htmlFor="set-model" className="block text-slate-300 mb-1">Preferred AI Model</label>
+                <label htmlFor="set-ai-version" className="block text-slate-300 mb-1">Default AI Version</label>
+                <ModelSelector
+                  id="set-ai-version"
+                  ariaLabel="Default AI Version"
+                  aiVersions={snapshot?.aiVersions}
+                  selectedAiVersion={aiVersion}
+                  onSelectAiVersion={setAiVersion}
+                  models={(snapshot?.models || []).filter((m) => m.modality === 'text' || m.modality === 'vision')}
+                  bootstrap={snapshot?.modelBootstrap}
+                  fullWidth
+                />
+              </div>
+
+              <div>
+                <label htmlFor="set-model" className="block text-slate-300 mb-1">Preferred Local Engine</label>
                 <ModelSelector
                   id="set-model"
-                  ariaLabel="Preferred AI Model"
+                  ariaLabel="Preferred Local Engine"
                   models={(snapshot?.models || []).filter((m) => m.modality === 'text' || m.modality === 'vision')}
                   selectedModelId={preferredModelId}
                   onSelectModelId={setPreferredModelId}

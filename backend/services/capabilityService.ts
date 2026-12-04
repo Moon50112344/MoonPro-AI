@@ -1,4 +1,5 @@
 import { getDb } from '../database/db.ts';
+import { getPublicAiVersionCatalog, type PublicAiVersionEntry } from './aiVersionRegistry.ts';
 import { detectHardware, type HardwareProfile } from './hardwareService.ts';
 import { getBootstrapStatus, type BootstrapStatusSnapshot } from './modelBootstrapService.ts';
 import { listModels, type LocalModelRecord } from './modelManager.ts';
@@ -34,6 +35,7 @@ export interface VersionEntitlement {
 
 export interface CapabilitySnapshot {
   versions: VersionEntitlement[];
+  aiVersions: PublicAiVersionEntry[];
   capabilities: CapabilityEntry[];
   hardware: HardwareProfile;
   models: LocalModelRecord[];
@@ -340,6 +342,7 @@ export async function getCapabilitySnapshot(): Promise<CapabilitySnapshot> {
 
   return {
     versions,
+    aiVersions: getPublicAiVersionCatalog(),
     capabilities,
     hardware,
     models,

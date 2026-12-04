@@ -58,6 +58,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [selectedModelId, setSelectedModelId] = useState('');
+  const [selectedAiVersion, setSelectedAiVersion] = useState('moonpro-1.0.0');
   const [aiMode, setAiMode] = useState<AiMode>('fast');
 
   const loadCapabilities = async () => {
@@ -93,6 +94,9 @@ export default function App() {
     if (setRes.settings.preferredModelId) {
       setSelectedModelId(setRes.settings.preferredModelId);
     }
+    if (setRes.settings.aiVersion) {
+      setSelectedAiVersion(setRes.settings.aiVersion);
+    }
     if (setRes.settings.aiMode === 'thinking' || setRes.settings.aiMode === 'fast') {
       setAiMode(setRes.settings.aiMode);
     }
@@ -106,6 +110,28 @@ export default function App() {
     setMessages(res.messages);
     if (res.conversation.aiMode === 'thinking' || res.conversation.aiMode === 'fast') {
       setAiMode(res.conversation.aiMode);
+    }
+    if (res.conversation.aiVersion) {
+      setSelectedAiVersion(res.conversation.aiVersion);
+    }
+  };
+
+  const handleSelectAiVersion = async (nextVersion: string) => {
+    setSelectedAiVersion(nextVersion);
+    setSettings((prev) => (prev ? { ...prev, aiVersion: nextVersion } : prev));
+    try {
+      await apiRequest('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ aiVersion: nextVersion }),
+      });
+      if (activeConversationId) {
+        await apiRequest(`/api/conversations/${activeConversationId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ aiVersion: nextVersion }),
+        });
+      }
+    } catch {
+      // Keep optimistic selection while UI handles explicit server rejections if triggered on send
     }
   };
 
@@ -227,6 +253,9 @@ export default function App() {
     setActiveSection('chat');
     setActiveConversationId(null);
     setMessages([]);
+    if (settings?.aiVersion) {
+      setSelectedAiVersion(settings.aiVersion);
+    }
   };
 
   const handleSelectConversation = async (id: string) => {
@@ -392,6 +421,8 @@ export default function App() {
                   snapshot={snapshot}
                   selectedModelId={selectedModelId}
                   onSelectModelId={setSelectedModelId}
+                  selectedAiVersion={selectedAiVersion}
+                  onSelectAiVersion={handleSelectAiVersion}
                   aiMode={aiMode}
                   onSelectAiMode={handleSelectAiMode}
                   onOpenAdminConsole={user.role === 'admin' ? () => setActiveSection('admin') : undefined}

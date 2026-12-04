@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { getDb } from '../../backend/database/db.ts';
+import { DEFAULT_AI_VERSION_ID, validateSelectableAiVersion } from '../../backend/services/aiVersionRegistry.ts';
 import { writeLog } from '../../backend/services/logger.ts';
 import { validateToolInvocation } from '../../backend/services/toolManager.ts';
 import { tryDetectAndCalculateFromPrompt } from '../calculator/index.ts';
@@ -22,6 +23,25 @@ import {
 } from '../web-research/index.ts';
 import type { AiMode } from './index.ts';
 
+export type TaskCategory101 =
+  | 'creative_svg_html'
+  | 'code_generation'
+  | 'web_research_fact'
+  | 'calculation_date'
+  | 'document_analysis'
+  | 'image_ocr_vision'
+  | 'data_analysis'
+  | 'file_generation'
+  | 'general_qa';
+
+export interface PromptAnalysis101 {
+  taskCategory: TaskCategory101;
+  categoryLabel: string;
+  restrictions: string[];
+  needsWebSearch: boolean;
+  webQuery: string;
+}
+
 export interface ToolProgressEvent {
   toolId: string;
   toolName: string;
@@ -42,10 +62,164 @@ export interface OrchestrationResult {
   extraFileContext: Array<{ fileName: string; excerpt: string }>;
   generatedAssets: GeneratedAssetRecord[];
   webSources: WebCitationSource[];
+  taskCategory?: TaskCategory101;
+  restrictions?: string[];
 }
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff']);
 const TABULAR_EXTS = new Set(['.csv', '.xlsx', '.xls']);
+
+function buildCreativeResearchQuery(prompt: string): string {
+  const cleaned = prompt
+    .replace(
+      /\b(please|create|generate|make|build|write|beautiful|pretty|nice|stunning|detailed|illustration|drawing|artwork|art|html|svg|css|using|with|only|do\s+not\s+use|don't\s+use|without|icons?|emojis?)\b/gi,
+      ' '
+    )
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const subjectWords = cleaned.split(/\s+/).filter((w) => w.length >= 2).slice(0, 3);
+  if (subjectWords.length > 0) {
+    return `${subjectWords.join(' ')} SVG vector`;
+  }
+  return 'Scalable Vector Graphics';
+}
+
+export function analyzePromptFor101(
+  prompt: string,
+  options: {
+    hasImages?: boolean;
+    hasTabular?: boolean;
+    hasDocuments?: boolean;
+    hasFileIntent?: boolean;
+    hasUrl?: boolean;
+    hasCalculation?: boolean;
+  } = {}
+): PromptAnalysis101 {
+  const clean = prompt.trim();
+  const restrictions: string[] = [];
+
+  if (/\bsvg\s+only\b|\busing\s+svg\s+only\b|\bonly\s+svg\b/i.test(clean)) {
+    restrictions.push('svgOnly');
+  }
+  if (/\b(no|do\s+not\s+use|don't\s+use|without)\s+(any\s+)?(icon|icons|icon\s+librar\w*|fontawesome|lucide)\b/i.test(clean)) {
+    restrictions.push('noIcons', 'noEmoji');
+  }
+  if (/\b(no|do\s+not\s+use|don't\s+use|without)\s+(any\s+)?emojis?\b/i.test(clean) && !restrictions.includes('noEmoji')) {
+    restrictions.push('noEmoji');
+  }
+
+  const isHtmlSvgCreative =
+    (/\bsvg\b/i.test(clean) && (/\bhtml\b/i.test(clean) || /\b(illustration|art|drawing|graphic|fish|scene|logo|badge|diagram|landscape)\b/i.test(clean))) ||
+    (/\bhtml\b/i.test(clean) && /\b(illustration|drawing|art|artwork|vector)\b/i.test(clean));
+
+  const isCodeRequest =
+    !options.hasFileIntent &&
+    /\b(write|create|generate|build|make|refactor|debug|fix|implement|show)\b[\s\S]{0,60}\b(code|python|javascript|typescript|html|css|svg|sql|bash|java|kotlin|c\+\+|cpp|php|function|script|algorithm|component|snippet)\b/i.test(
+      clean
+    );
+
+  if (isHtmlSvgCreative && !options.hasFileIntent) {
+    restrictions.push('inlineCodeOnly');
+    if (!restrictions.includes('svgOnly') && /\bsvg\b/i.test(clean)) {
+      restrictions.push('svgOnly');
+    }
+    return {
+      taskCategory: 'creative_svg_html',
+      categoryLabel: 'Creative HTML & SVG Design',
+      restrictions,
+      needsWebSearch: !options.hasUrl,
+      webQuery: buildCreativeResearchQuery(clean),
+    };
+  }
+
+  if (options.hasImages) {
+    return {
+      taskCategory: 'image_ocr_vision',
+      categoryLabel: 'Image Analysis & OCR',
+      restrictions,
+      needsWebSearch: !options.hasUrl && shouldUseWebSearch(clean).needed,
+      webQuery: shouldUseWebSearch(clean).query || clean,
+    };
+  }
+
+  if (options.hasTabular) {
+    return {
+      taskCategory: 'data_analysis',
+      categoryLabel: 'Dataset & Spreadsheet Analysis',
+      restrictions,
+      needsWebSearch: !options.hasUrl && shouldUseWebSearch(clean).needed,
+      webQuery: shouldUseWebSearch(clean).query || clean,
+    };
+  }
+
+  if (options.hasDocuments) {
+    return {
+      taskCategory: 'document_analysis',
+      categoryLabel: 'Document Analysis',
+      restrictions,
+      needsWebSearch: !options.hasUrl && shouldUseWebSearch(clean).needed,
+      webQuery: shouldUseWebSearch(clean).query || clean,
+    };
+  }
+
+  if (options.hasFileIntent) {
+    const searchDecision = shouldUseWebSearch(clean);
+    return {
+      taskCategory: 'file_generation',
+      categoryLabel: 'File & Project Generation',
+      restrictions,
+      needsWebSearch: !options.hasUrl && searchDecision.needed,
+      webQuery: searchDecision.query || clean,
+    };
+  }
+
+  const baseSearch = shouldUseWebSearch(clean);
+  const factualLookupCue =
+    /\b(what\s+is|who\s+is|when\s+did|where\s+is|how\s+does|compare|differences?\s+between|overview\s+of|history\s+of|statistics|benchmark|specification)\b/i.test(
+      clean
+    ) && !options.hasCalculation && !isCodeRequest;
+
+  if (baseSearch.needed || (factualLookupCue && clean.length >= 18)) {
+    restrictions.push('citeSources');
+    return {
+      taskCategory: 'web_research_fact',
+      categoryLabel: 'Web Research & Verification',
+      restrictions,
+      needsWebSearch: !options.hasUrl,
+      webQuery: baseSearch.query || clean,
+    };
+  }
+
+  if (isCodeRequest) {
+    restrictions.push('inlineCodeOnly');
+    return {
+      taskCategory: 'code_generation',
+      categoryLabel: 'Code Synthesis & Validation',
+      restrictions,
+      needsWebSearch: false,
+      webQuery: '',
+    };
+  }
+
+  if (options.hasCalculation) {
+    return {
+      taskCategory: 'calculation_date',
+      categoryLabel: 'Exact Calculation',
+      restrictions,
+      needsWebSearch: false,
+      webQuery: '',
+    };
+  }
+
+  return {
+    taskCategory: 'general_qa',
+    categoryLabel: 'General Reasoning',
+    restrictions,
+    needsWebSearch: false,
+    webQuery: '',
+  };
+}
 
 export async function orchestrateChatTools(options: {
   userId: string;
@@ -53,6 +227,7 @@ export async function orchestrateChatTools(options: {
   conversationId?: string | null;
   modelId?: string | null;
   aiMode?: AiMode;
+  aiVersion?: string | null;
   prompt: string;
   attachmentIds: string[];
   allowedAssistantTools?: string[] | null;
@@ -66,6 +241,10 @@ export async function orchestrateChatTools(options: {
   const prompt = options.prompt.trim();
   const aiMode: AiMode = options.aiMode === 'thinking' ? 'thinking' : 'fast';
 
+  const versionValidation = validateSelectableAiVersion(options.aiVersion || DEFAULT_AI_VERSION_ID);
+  const versionEntry = versionValidation.entry;
+  const isUpgraded101 = versionEntry.id === 'moonpro-1.0.1';
+
   const recordStatus = (
     toolId: string,
     toolName: string,
@@ -76,6 +255,31 @@ export async function orchestrateChatTools(options: {
     toolsUsed.push({ toolId, label, status });
     options.onToolEvent?.({ toolId, toolName, status, label, detail });
   };
+
+  // Pre-inspect attachment types for classification
+  let attachedRows: Array<{ id: string; original_name: string; storage_path: string; mime_type: string }> = [];
+  if (options.attachmentIds.length > 0) {
+    const db = getDb();
+    const placeholders = options.attachmentIds.map(() => '?').join(',');
+    attachedRows = db
+      .prepare(
+        `SELECT id, original_name, storage_path, mime_type
+         FROM uploaded_files
+         WHERE user_id = ? AND id IN (${placeholders})`
+      )
+      .all(options.userId, ...options.attachmentIds) as Array<{
+      id: string;
+      original_name: string;
+      storage_path: string;
+      mime_type: string;
+    }>;
+  }
+
+  const hasImages = attachedRows.some(
+    (f) => IMAGE_EXTS.has(path.extname(f.original_name).toLowerCase()) || f.mime_type.startsWith('image/')
+  );
+  const hasTabular = attachedRows.some((f) => TABULAR_EXTS.has(path.extname(f.original_name).toLowerCase()));
+  const hasDocuments = attachedRows.length > 0 && !hasImages && !hasTabular;
 
   // 1. Calculator & Date Calculator check
   const calcMatch = tryDetectAndCalculateFromPrompt(prompt);
@@ -106,113 +310,96 @@ export async function orchestrateChatTools(options: {
   }
 
   // 2. Inspect attached files for OCR, Vision, and Tabular Dataset profiling
-  if (options.attachmentIds.length > 0) {
-    const db = getDb();
-    const placeholders = options.attachmentIds.map(() => '?').join(',');
-    const attached = db
-      .prepare(
-        `SELECT id, original_name, storage_path, mime_type
-         FROM uploaded_files
-         WHERE user_id = ? AND id IN (${placeholders})`
-      )
-      .all(options.userId, ...options.attachmentIds) as Array<{
-      id: string;
-      original_name: string;
-      storage_path: string;
-      mime_type: string;
-    }>;
+  for (const file of attachedRows) {
+    const ext = path.extname(file.original_name).toLowerCase();
+    const isImage = IMAGE_EXTS.has(ext) || file.mime_type.startsWith('image/');
+    const isTabular = TABULAR_EXTS.has(ext);
 
-    for (const file of attached) {
-      const ext = path.extname(file.original_name).toLowerCase();
-      const isImage = IMAGE_EXTS.has(ext) || file.mime_type.startsWith('image/');
-      const isTabular = TABULAR_EXTS.has(ext);
-
-      if (isImage) {
-        const ocrPerm = await validateToolInvocation({
-          toolName: 'ocr',
-          userRole: options.userRole,
-          allowedAssistantTools: options.allowedAssistantTools,
+    if (isImage) {
+      const ocrPerm = await validateToolInvocation({
+        toolName: 'ocr',
+        userRole: options.userRole,
+        allowedAssistantTools: options.allowedAssistantTools,
+      });
+      if (ocrPerm.allowed) {
+        options.onToolEvent?.({
+          toolId: 'ocr',
+          toolName: 'OCR Image Text Extractor',
+          status: 'running',
+          label: `Extracting text from ${file.original_name}...`,
         });
-        if (ocrPerm.allowed) {
-          options.onToolEvent?.({
-            toolId: 'ocr',
-            toolName: 'OCR Image Text Extractor',
-            status: 'running',
-            label: `Extracting text from ${file.original_name}...`,
+        try {
+          const ocrRes = await extractTextWithOcr(file.storage_path);
+          extraFileContext.push({
+            fileName: `${file.original_name} (OCR Text)`,
+            excerpt: ocrRes.text || '(No readable printed text detected in this image.)',
           });
-          try {
-            const ocrRes = await extractTextWithOcr(file.storage_path);
-            extraFileContext.push({
-              fileName: `${file.original_name} (OCR Text)`,
-              excerpt: ocrRes.text || '(No readable printed text detected in this image.)',
-            });
-            toolContext.push({
-              toolId: 'ocr',
-              toolName: 'OCR Extractor',
-              summary: `Extracted ${ocrRes.charCount} characters from image "${file.original_name}".`,
-            });
-            recordStatus('ocr', 'OCR Image Text Extractor', 'completed', `Extracted text from ${file.original_name}`);
-          } catch (err) {
-            writeLog('WARN', 'Chat OCR tool failed', { file: file.original_name, error: String(err) });
-            recordStatus('ocr', 'OCR Image Text Extractor', 'failed', `Could not read text from ${file.original_name}`);
-          }
-        }
-
-        const vlmPerm = await validateToolInvocation({
-          toolName: 'image_understanding',
-          userRole: options.userRole,
-          allowedAssistantTools: options.allowedAssistantTools,
-        });
-        if (vlmPerm.allowed) {
-          try {
-            const vlm = await analyzeImageLocally({
-              imagePath: file.storage_path,
-              prompt: prompt || 'Describe this image clearly.',
-            });
-            if (vlm.analysis) {
-              extraFileContext.push({
-                fileName: `${file.original_name} (Visual Analysis)`,
-                excerpt: vlm.analysis.slice(0, 4000),
-              });
-              recordStatus('image_understanding', 'Image Understanding', 'completed', `Analyzed ${file.original_name}`);
-            }
-          } catch {
-            // Normal when no VLM model is installed; OCR already ran if available
-          }
+          toolContext.push({
+            toolId: 'ocr',
+            toolName: 'OCR Extractor',
+            summary: `Extracted ${ocrRes.charCount} characters from image "${file.original_name}".`,
+          });
+          recordStatus('ocr', 'OCR Image Text Extractor', 'completed', `Extracted text from ${file.original_name}`);
+        } catch (err) {
+          writeLog('WARN', 'Chat OCR tool failed', { file: file.original_name, error: String(err) });
+          recordStatus('ocr', 'OCR Image Text Extractor', 'failed', `Could not read text from ${file.original_name}`);
         }
       }
 
-      if (isTabular) {
-        const dataPerm = await validateToolInvocation({
-          toolName: 'python_data_analysis',
-          userRole: options.userRole,
-          allowedAssistantTools: options.allowedAssistantTools,
+      const vlmPerm = await validateToolInvocation({
+        toolName: 'image_understanding',
+        userRole: options.userRole,
+        allowedAssistantTools: options.allowedAssistantTools,
+      });
+      if (vlmPerm.allowed) {
+        try {
+          const vlm = await analyzeImageLocally({
+            imagePath: file.storage_path,
+            prompt: prompt || 'Describe this image clearly.',
+          });
+          if (vlm.analysis) {
+            extraFileContext.push({
+              fileName: `${file.original_name} (Visual Analysis)`,
+              excerpt: vlm.analysis.slice(0, 4000),
+            });
+            recordStatus('image_understanding', 'Image Understanding', 'completed', `Analyzed ${file.original_name}`);
+          }
+        } catch {
+          // Normal when no VLM model is installed; OCR already ran if available
+        }
+      }
+    }
+
+    if (isTabular) {
+      const dataPerm = await validateToolInvocation({
+        toolName: 'python_data_analysis',
+        userRole: options.userRole,
+        allowedAssistantTools: options.allowedAssistantTools,
+      });
+      if (dataPerm.allowed) {
+        options.onToolEvent?.({
+          toolId: 'python_data_analysis',
+          toolName: 'Data Analysis',
+          status: 'running',
+          label: `Profiling spreadsheet ${file.original_name}...`,
         });
-        if (dataPerm.allowed) {
-          options.onToolEvent?.({
+        try {
+          const rows = loadTabularDataset(file.storage_path, file.original_name);
+          const profile = analyzeDataset(rows, { cleanEmpty: true });
+          const colSummary = profile.columns
+            .map(
+              (c) =>
+                `- ${c.name} (${c.type}, nonNull=${c.nonNullCount}, unique=${c.uniqueCount}${c.mean !== undefined ? `, min=${c.min}, mean=${c.mean}, median=${c.median}, max=${c.max}` : ''})`
+            )
+            .join('\n');
+          toolContext.push({
             toolId: 'python_data_analysis',
             toolName: 'Data Analysis',
-            status: 'running',
-            label: `Profiling spreadsheet ${file.original_name}...`,
+            summary: `Dataset "${file.original_name}": ${profile.rowCount} rows, ${profile.columnCount} columns.\nColumns:\n${colSummary}`,
           });
-          try {
-            const rows = loadTabularDataset(file.storage_path, file.original_name);
-            const profile = analyzeDataset(rows, { cleanEmpty: true });
-            const colSummary = profile.columns
-              .map(
-                (c) =>
-                  `- ${c.name} (${c.type}, nonNull=${c.nonNullCount}, unique=${c.uniqueCount}${c.mean !== undefined ? `, min=${c.min}, mean=${c.mean}, median=${c.median}, max=${c.max}` : ''})`
-              )
-              .join('\n');
-            toolContext.push({
-              toolId: 'python_data_analysis',
-              toolName: 'Data Analysis',
-              summary: `Dataset "${file.original_name}": ${profile.rowCount} rows, ${profile.columnCount} columns.\nColumns:\n${colSummary}`,
-            });
-            recordStatus('python_data_analysis', 'Data Analysis', 'completed', `Analyzed ${file.original_name}`);
-          } catch {
-            recordStatus('python_data_analysis', 'Data Analysis', 'failed', `Unable to profile ${file.original_name}`);
-          }
+          recordStatus('python_data_analysis', 'Data Analysis', 'completed', `Analyzed ${file.original_name}`);
+        } catch {
+          recordStatus('python_data_analysis', 'Data Analysis', 'failed', `Unable to profile ${file.original_name}`);
         }
       }
     }
@@ -269,11 +456,28 @@ export async function orchestrateChatTools(options: {
     }
   }
 
-  // 4. Detect File Generation / Multi-File Project Intent (strictly separated from code-in-chat requests)
+  // 4. Detect File Generation & Intent Analysis (MoonPro 1.0.1 vs 1.0.0)
   const fileIntent = detectFileGenerationIntent(prompt);
   const urlMatch = prompt.match(/https?:\/\/[^\s<>"')]+/i);
+
+  const analysis101 = isUpgraded101
+    ? analyzePromptFor101(prompt, {
+        hasImages,
+        hasTabular,
+        hasDocuments,
+        hasFileIntent: Boolean(fileIntent),
+        hasUrl: Boolean(urlMatch),
+        hasCalculation: Boolean(calcMatch),
+      })
+    : null;
+
+  if (isUpgraded101 && analysis101) {
+    recordStatus('intent_analysis', 'Intent Analyzer', 'completed', `Classified: ${analysis101.categoryLabel}`);
+  }
+
   const searchDecision = shouldUseWebSearch(prompt);
-  const wantsWebSearch = Boolean(fileIntent?.wantsWebResearchFirst) || (!urlMatch && searchDecision.needed);
+  const wantsWebSearch = Boolean(fileIntent?.wantsWebResearchFirst) ||
+    (!urlMatch && (isUpgraded101 ? Boolean(analysis101?.needsWebSearch) : searchDecision.needed));
 
   let combinedResearchSummary = '';
 
@@ -329,10 +533,22 @@ export async function orchestrateChatTools(options: {
           recordStatus('web_search', 'Website Reader', 'failed', 'Unable to read requested URL');
         }
       } else {
-        const cleanQuery = fileIntent?.researchQuery || searchDecision.query || prompt;
+        const cleanQuery =
+          fileIntent?.researchQuery ||
+          (isUpgraded101 && analysis101?.webQuery ? analysis101.webQuery : searchDecision.query) ||
+          prompt;
+        const maxOpen =
+          isUpgraded101
+            ? aiMode === 'thinking'
+              ? versionEntry.inference_config.webSourcesThinking
+              : versionEntry.inference_config.webSourcesFast
+            : aiMode === 'thinking'
+              ? 3
+              : 2;
+
         try {
           const bundle = await researchAndCompareSources(cleanQuery, {
-            maxSourcesToOpen: aiMode === 'thinking' ? 3 : 2,
+            maxSourcesToOpen: maxOpen,
             onStep: (label, detail) => {
               options.onToolEvent?.({
                 toolId: 'web_search',
@@ -344,34 +560,55 @@ export async function orchestrateChatTools(options: {
             },
           });
 
-          if (bundle.networkUnavailable) {
-            combinedResearchSummary = `Web search failed because internet search endpoints are unreachable: ${bundle.note || 'network error'}.`;
+          let effectiveBundle = bundle;
+          if (
+            !effectiveBundle.networkUnavailable &&
+            effectiveBundle.hits.length === 0 &&
+            analysis101?.taskCategory === 'creative_svg_html' &&
+            cleanQuery.toLowerCase() !== 'scalable vector graphics'
+          ) {
+            effectiveBundle = await researchAndCompareSources('Scalable Vector Graphics', {
+              maxSourcesToOpen: maxOpen,
+              onStep: (label, detail) => {
+                options.onToolEvent?.({
+                  toolId: 'web_search',
+                  toolName: 'Web Search',
+                  status: 'running',
+                  label,
+                  detail,
+                });
+              },
+            });
+          }
+
+          if (effectiveBundle.networkUnavailable) {
+            combinedResearchSummary = `Web search failed because internet search endpoints are unreachable: ${effectiveBundle.note || 'network error'}.`;
             toolContext.push({
               toolId: 'web_search',
               toolName: 'Web Search',
               summary: `${combinedResearchSummary} Inform the user clearly about this connectivity limitation without fabricating URLs or search results.`,
             });
             recordStatus('web_search', 'Web Search', 'failed', 'Web search unreachable');
-          } else if (bundle.hits.length > 0) {
-            webSources.push(...bundle.citations);
-            const hitText = bundle.hits
+          } else if (effectiveBundle.hits.length > 0) {
+            webSources.push(...effectiveBundle.citations);
+            const hitText = effectiveBundle.hits
               .slice(0, 5)
               .map((h, i) => `${i + 1}. ${h.title} (${h.url})${h.snippet ? `: ${h.snippet}` : ''}`)
               .join('\n');
             const excerptLimit = aiMode === 'thinking' ? 1400 : 900;
-            const extractedText = bundle.sources
+            const extractedText = effectiveBundle.sources
               .map(
                 (s) =>
                   `Source: ${s.title} (${s.finalUrl}) [status=${s.accessStatus}]\n${s.statusNote ? `Note: ${s.statusNote}\n` : ''}${s.textContent.slice(0, excerptLimit)}`
               )
               .join('\n\n');
-            combinedResearchSummary = `Query: ${cleanQuery}\nProviders: ${bundle.providersUsed.join(', ') || 'Public web search'}\nRetrieved At: ${bundle.retrievedAt}\n\nTop Search Results:\n${hitText}\n\nExtracted Source Pages:\n${extractedText}`;
+            combinedResearchSummary = `Query: ${effectiveBundle.query}\nProviders: ${effectiveBundle.providersUsed.join(', ') || 'Public web search'}\nRetrieved At: ${effectiveBundle.retrievedAt}\n\nTop Search Results:\n${hitText}\n\nExtracted Source Pages:\n${extractedText}`;
             toolContext.push({
               toolId: 'web_search',
               toolName: 'Web Search',
               summary: combinedResearchSummary,
             });
-            recordStatus('web_search', 'Web Search', 'completed', `Reviewed ${bundle.hits.length} public sources`);
+            recordStatus('web_search', 'Web Search', 'completed', `Reviewed ${effectiveBundle.hits.length} public sources`);
           } else {
             combinedResearchSummary = `No public web search results matched "${cleanQuery}".`;
             toolContext.push({
@@ -481,8 +718,12 @@ export async function orchestrateChatTools(options: {
     }
   }
 
-  // 6. Honest capability notification if user asks for locked/unavailable multimodal generation
-  if (/\b(generate|create|draw|make)\s+(an?\s+)?(image|picture|photo|illustration)\b/i.test(prompt)) {
+  // 6. Honest capability notification ONLY for non-code raster image or video requests
+  const isCodeVisualIllustration = /\b(svg|html|css|canvas|code)\b/i.test(prompt);
+  if (
+    !isCodeVisualIllustration &&
+    /\b(generate|create|draw|make)\s+(an?\s+)?(image|picture|photo|illustration)\b/i.test(prompt)
+  ) {
     const imgCap = await getImageGenerationCapabilities();
     if (!imgCap.available) {
       toolContext.push({
@@ -492,7 +733,10 @@ export async function orchestrateChatTools(options: {
       });
       recordStatus('image_generation', 'Image Generation', 'unavailable', 'Image engine unavailable');
     }
-  } else if (/\b(generate|create|make)\s+(a\s+)?(video|clip|animation)\b/i.test(prompt)) {
+  } else if (
+    !isCodeVisualIllustration &&
+    /\b(generate|create|make)\s+(a\s+)?(video|clip|animation)\b/i.test(prompt)
+  ) {
     const vidCap = await getVideoGenerationCapabilities();
     if (!vidCap.available) {
       toolContext.push({
@@ -504,5 +748,13 @@ export async function orchestrateChatTools(options: {
     }
   }
 
-  return { toolContext, toolsUsed, extraFileContext, generatedAssets, webSources };
+  return {
+    toolContext,
+    toolsUsed,
+    extraFileContext,
+    generatedAssets,
+    webSources,
+    taskCategory: analysis101?.taskCategory,
+    restrictions: analysis101?.restrictions,
+  };
 }
