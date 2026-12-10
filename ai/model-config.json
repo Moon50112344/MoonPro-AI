@@ -1,0 +1,93 @@
+{
+  "version": "1.1.0",
+  "defaultProvider": "llamacpp",
+  "modelsDir": "./ai/models",
+  "defaultModel": {
+    "modelId": "qwen3-0.6b-q8_0",
+    "name": "Qwen3-0.6B-Q8_0",
+    "repository": "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF",
+    "downloadUrl": "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf",
+    "fileName": "Qwen3-0.6B-Q8_0.gguf",
+    "localPath": "ai/models/Qwen3-0.6B-Q8_0.gguf",
+    "quantization": "Q8_0",
+    "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+    "expectedBytes": 639446688,
+    "minRamMb": 1536,
+    "minDiskMb": 1536
+  },
+  "customModelUrl": "",
+  "context": {
+    "contextLength": 4096,
+    "maxTokens": 1024,
+    "threads": 4,
+    "parallel": 1
+  },
+  "endpoint": {
+    "host": "127.0.0.1",
+    "port": 18080,
+    "url": "http://127.0.0.1:18080"
+  },
+  "engine": {
+    "binaryDir": "ai/bin",
+    "releaseUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12925/llama-b12925-bin-ubuntu-x64.tar.gz"
+  },
+  "startup": {
+    "autoInstallDefault": true,
+    "autoStartEngine": true,
+    "healthTimeoutMs": 90000
+  },
+  "installationStatus": {
+    "state": "ready",
+    "message": "Ready",
+    "updatedAt": "2026-12-04T11:44:33.245Z"
+  },
+  "providers": {
+    "llamacpp": {
+      "enabled": true,
+      "baseUrl": "http://127.0.0.1:8080",
+      "managedUrl": "http://127.0.0.1:18080",
+      "healthEndpoint": "/health",
+      "chatEndpoint": "/v1/chat/completions",
+      "timeoutMs": 120000
+    },
+    "ollama": {
+      "enabled": true,
+      "baseUrl": "http://127.0.0.1:11434",
+      "tagsEndpoint": "/api/tags",
+      "chatEndpoint": "/api/chat",
+      "embeddingsEndpoint": "/api/embeddings",
+      "timeoutMs": 120000
+    },
+    "vision": {
+      "enabled": true,
+      "provider": "ollama_or_llamacpp",
+      "baseUrl": "http://127.0.0.1:8081"
+    },
+    "imageGeneration": {
+      "enabled": false,
+      "engine": "sd-cpp-or-comfyui",
+      "baseUrl": "http://127.0.0.1:7860"
+    },
+    "videoGeneration": {
+      "enabled": false,
+      "engine": "wan-local",
+      "baseUrl": "http://127.0.0.1:7865"
+    },
+    "speechRecognition": {
+      "enabled": false,
+      "engine": "whisper.cpp",
+      "baseUrl": "http://127.0.0.1:8082"
+    },
+    "speechSynthesis": {
+      "enabled": false,
+      "engine": "piper",
+      "baseUrl": "http://127.0.0.1:8083"
+    }
+  },
+  "defaultSampling": {
+    "temperature": 0.7,
+    "top_p": 0.9,
+    "max_tokens": 1024,
+    "context_length": 4096
+  }
+}
