@@ -52,6 +52,7 @@ fi
 if [ "$WITH_APT_TOOLS" = "true" ]; then
   echo "[MoonPro] Serialized optional OS tools check..."
   MISSING_PKGS=""
+  ldconfig -p 2>/dev/null | grep -q "libgomp\.so\.1" || MISSING_PKGS="$MISSING_PKGS libgomp1"
   command -v tesseract >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS tesseract-ocr tesseract-ocr-eng"
   command -v ffmpeg >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS ffmpeg"
   python3 -I -c "import pandas, numpy, matplotlib, openpyxl" >/dev/null 2>&1 || \

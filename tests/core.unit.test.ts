@@ -14,6 +14,10 @@ import {
   DEFAULT_MODEL_FILENAME,
   DEFAULT_MODEL_SHA256,
   DEFAULT_MODEL_URL,
+  ensureLlamaBinaryDependencies,
+  isMissingSharedLibraryError,
+  mapMissingLibsToAptPackages,
+  parseLddMissingLibraries,
   resolveEffectiveModelSource,
   validateGgufFile,
 } from '../backend/services/modelBootstrapService.ts';
@@ -803,5 +807,105 @@ test('validateGeneratedPngBuffer checks PNG magic signature and rejects empty/co
   const validHeader = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(1024, 1)]);
   assert.equal(validateGeneratedPngBuffer(validHeader).valid, true);
 });
+
+test('llama-server shared library checker parses ldd missing libgomp.so.1 and maps to official libgomp1 package', () => {
+  const sampleLdd = `
+\tlinux-vdso.so.1 (0x00007fff)
+\tlibstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007f00)
+\tlibgomp.so.1 => not found
+`;
+  const missing = parseLddMissingLibraries(sampleLdd);
+  assert.deepEqual(missing, ['libgomp.so.1']);
+  assert.deepEqual(mapMissingLibsToAptPackages(missing), ['libgomp1']);
+  assert.deepEqual(
+    isMissingSharedLibraryError(
+      '/app/ai/bin/llama-b12925/llama-server: error while loading shared libraries: libgomp.so.1: cannot open shared object file: No such file or directory'
+    ),
+    ['libgomp.so.1']
+  );
+});
+
+test('[MOCKED] ensureLlamaBinaryDependencies skips APT when libgomp.so.1 resolves and installs libgomp1 safely when missing', async () => {
+  const fastCalls: string[] = [];
+  const fastResult = await ensureLlamaBinaryDependencies('/app/ai/bin/llama-b12925/llama-server', {
+    platformFn: () => 'linux',
+    archFn: () => 'x64',
+    execFn: async (file, args) => {
+      fastCalls.push(`${file} ${args.join(' ')}`);
+      if (file === 'ldd') {
+        return {
+          stdout: '\tlibgomp.so.1 => /lib/x86_64-linux-gnu/libgomp.so.1 (0x00007f00)\n',
+          stderr: '',
+        };
+      }
+      return { stdout: 'version: 1.1.0-dev (build 12925)', stderr: '' };
+    },
+  });
+  assert.equal(fastResult.ok, true);
+  assert.deepEqual(fastResult.installedPackages, []);
+  assert.equal(fastCalls.some((c) => c.startsWith('apt-get')), false);
+
+  // Missing libgomp.so.1 -> serialized install of libgomp1 -> ldconfig -> ldd + --version verified
+  clearDependencyStateForTest('llama-server-runtime-libs');
+  let libInstalled = false;
+  const installCommands: string[] = [];
+  const mockExec = async (file: string, args: string[]) => {
+    installCommands.push(`${file} ${args.join(' ')}`);
+    if (file === 'ldd') {
+      return {
+        stdout: libInstalled
+          ? '\tlibgomp.so.1 => /lib/x86_64-linux-gnu/libgomp.so.1 (0x00007f00)\n'
+          : '\tlibgomp.so.1 => not found\n',
+        stderr: '',
+      };
+    }
+    if (file === 'apt-get' && args[0] === 'install') {
+      assert.equal(args.includes('libgomp1'), true);
+      libInstalled = true;
+      return { stdout: 'Setting up libgomp1...', stderr: '' };
+    }
+    if (file.endsWith('llama-server')) {
+      return { stdout: 'version: 1.1.0-dev (build 12925)', stderr: '' };
+    }
+    return { stdout: '', stderr: '' };
+  };
+
+  const repaired = await ensureLlamaBinaryDependencies('/app/ai/bin/llama-b12925/llama-server', {
+    platformFn: () => 'linux',
+    archFn: () => 'x64',
+    isRootFn: () => true,
+    readOsReleaseFn: () => 'ID=debian\nVERSION_ID="12"\n',
+    execFn: mockExec,
+    packageManagerDeps: {
+      execFn: mockExec,
+      detectLockHolderFn: async () => null,
+      checkResourcesFn: () => ({ ok: true, diskAvailableMb: 50000, freeRamMb: 4000 }),
+      sleepFn: async () => {},
+      hasFreshAptListsFn: () => true,
+    },
+  });
+  assert.equal(repaired.ok, true);
+  assert.deepEqual(repaired.installedPackages, ['libgomp1']);
+  assert.ok(installCommands.some((c) => c.startsWith('ldconfig')));
+  assert.ok(installCommands.some((c) => c.includes('--version')));
+
+  // Non-root container without APT privileges fails with clear MISSING_SHARED_LIBRARY remediation (not RAM/disk)
+  await assert.rejects(
+    ensureLlamaBinaryDependencies('/app/ai/bin/llama-b12925/llama-server', {
+      platformFn: () => 'linux',
+      archFn: () => 'x64',
+      isRootFn: () => false,
+      readOsReleaseFn: () => 'ID=debian\nVERSION_ID="12"\n',
+      execFn: async (file) => {
+        if (file === 'ldd') {
+          return { stdout: '\tlibgomp.so.1 => not found\n', stderr: '' };
+        }
+        throw new Error('unexpected call');
+      },
+    }),
+    /MISSING_SHARED_LIBRARY:.*libgomp1/
+  );
+});
+
 
 

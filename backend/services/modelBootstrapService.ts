@@ -10,6 +10,7 @@ import { getConfig, PATHS } from '../config/env.ts';
 import { getDb } from '../database/db.ts';
 import { detectHardware, type HardwareProfile } from './hardwareService.ts';
 import { writeLog } from './logger.ts';
+import { installAptPackagesSerialized, type PackageManagerDeps } from './packageManager.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -421,12 +422,321 @@ async function findFreeLoopbackPort(preferredPort = 18080): Promise<number> {
   throw new Error('No available loopback port found for local llama-server.');
 }
 
+const SHARED_LIB_TO_APT_PACKAGE: Record<string, string> = {
+  'libgomp.so.1': 'libgomp1',
+  'libstdc++.so.6': 'libstdc++6',
+  'libgcc_s.so.1': 'libgcc-s1',
+  'libssl.so.3': 'libssl3',
+  'libcrypto.so.3': 'libssl3',
+  'libcurl.so.4': 'libcurl4',
+};
+
+export interface BinarySharedLibCheckResult {
+  ok: boolean;
+  executable: boolean;
+  missingLibraries: string[];
+  requiredPackages: string[];
+  libgompDiscoverable: boolean;
+  archMatched: boolean;
+  lddOutput: string;
+}
+
+export interface LlamaRuntimeDepsOptions {
+  execFn?: (
+    file: string,
+    args: string[],
+    options?: { timeout?: number; env?: NodeJS.ProcessEnv }
+  ) => Promise<{ stdout: string; stderr: string }>;
+  readOsReleaseFn?: () => string;
+  isRootFn?: () => boolean;
+  platformFn?: () => NodeJS.Platform;
+  archFn?: () => string;
+  packageManagerDeps?: PackageManagerDeps;
+}
+
+export function parseLddMissingLibraries(lddOutput: string): string[] {
+  const missing = new Set<string>();
+  for (const rawLine of String(lddOutput || '').split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const arrowNotFound = line.match(/^([^\s=>]+)\s*=>\s*not found\b/i);
+    if (arrowNotFound?.[1]) {
+      missing.add(path.basename(arrowNotFound[1]));
+      continue;
+    }
+    const bareNotFound = line.match(/^([^\s:]+)\s+not found\b/i);
+    if (bareNotFound?.[1]) {
+      missing.add(path.basename(bareNotFound[1]));
+    }
+  }
+  return Array.from(missing);
+}
+
+export function isMissingSharedLibraryError(errMsg: string): string[] {
+  const found = new Set<string>();
+  const text = String(errMsg || '');
+  const loaderRegex = /error while loading shared libraries:\s*([^\s:]+)\s*:\s*cannot open shared object file/gi;
+  for (const match of text.matchAll(loaderRegex)) {
+    if (match[1]) found.add(path.basename(match[1]));
+  }
+  return Array.from(found);
+}
+
+export function mapMissingLibsToAptPackages(missingLibraries: string[]): string[] {
+  const pkgs = new Set<string>();
+  for (const lib of missingLibraries) {
+    const clean = path.basename(lib).trim();
+    const mapped = SHARED_LIB_TO_APT_PACKAGE[clean];
+    if (mapped) {
+      pkgs.add(mapped);
+    } else if (/^libgomp\.so/i.test(clean)) {
+      pkgs.add('libgomp1');
+    }
+  }
+  return Array.from(pkgs);
+}
+
+function defaultReadOsRelease(): string {
+  try {
+    return fs.readFileSync('/etc/os-release', 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function isDebianOrUbuntu(osReleaseContent: string): boolean {
+  return /\bID=(debian|ubuntu)\b/i.test(osReleaseContent) || /\bID_LIKE=.*\b(debian|ubuntu)\b/i.test(osReleaseContent);
+}
+
+async function defaultExecUtf8(
+  file: string,
+  args: string[],
+  options?: { timeout?: number; env?: NodeJS.ProcessEnv }
+): Promise<{ stdout: string; stderr: string }> {
+  const res = await execFileAsync(file, args, { ...options, encoding: 'utf8' });
+  return {
+    stdout: String(res.stdout || ''),
+    stderr: String(res.stderr || ''),
+  };
+}
+
+export async function verifyBinarySharedLibraries(
+  binaryPath: string,
+  deps: LlamaRuntimeDepsOptions = {}
+): Promise<BinarySharedLibCheckResult> {
+  const platform = deps.platformFn ? deps.platformFn() : os.platform();
+  const arch = deps.archFn ? deps.archFn() : os.arch();
+  const execFn = deps.execFn || defaultExecUtf8;
+
+  let executable = true;
+  if (!deps.execFn) {
+    try {
+      fs.accessSync(binaryPath, fs.constants.X_OK);
+    } catch {
+      try {
+        fs.chmodSync(binaryPath, 0o755);
+        fs.accessSync(binaryPath, fs.constants.X_OK);
+      } catch {
+        executable = false;
+      }
+    }
+  }
+
+  if (platform !== 'linux') {
+    return {
+      ok: executable,
+      executable,
+      missingLibraries: [],
+      requiredPackages: [],
+      libgompDiscoverable: true,
+      archMatched: true,
+      lddOutput: '',
+    };
+  }
+
+  let lddOutput = '';
+  try {
+    const res = await execFn('ldd', [binaryPath], { timeout: 5000 });
+    lddOutput = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    lddOutput = `${e.stdout || ''}\n${e.stderr || ''}\n${e.message || ''}`.trim();
+  }
+
+  const missingLibraries = parseLddMissingLibraries(lddOutput);
+  const requiredPackages = mapMissingLibsToAptPackages(missingLibraries);
+
+  const expectedLinkerArch = arch === 'x64' ? 'x86-64' : arch === 'arm64' ? 'aarch64' : arch;
+  let libgompDiscoverable = !missingLibraries.some((l) => l.startsWith('libgomp.so'));
+  let archMatched = true;
+
+  if (libgompDiscoverable) {
+    const gompline = lddOutput
+      .split('\n')
+      .find((line) => /\blibgomp\.so\.1\b/i.test(line) && line.includes('=>'));
+    if (gompline && gompline.includes('not found')) {
+      libgompDiscoverable = false;
+    } else if (!gompline) {
+      // Binary may not link libgomp directly, check ldconfig -p cleanly
+      try {
+        const ldRes = await execFn('ldconfig', ['-p'], { timeout: 3000 });
+        const cacheLine = ldRes.stdout
+          .split('\n')
+          .find((l) => /\blibgomp\.so\.1\b/i.test(l));
+        if (!cacheLine) {
+          libgompDiscoverable = false;
+        } else if (expectedLinkerArch && !cacheLine.toLowerCase().includes(expectedLinkerArch.toLowerCase())) {
+          archMatched = false;
+        }
+      } catch {
+        // ldconfig may not be on non-root PATH; rely on ldd result above
+      }
+    }
+  }
+
+  return {
+    ok: executable && missingLibraries.length === 0,
+    executable,
+    missingLibraries,
+    requiredPackages,
+    libgompDiscoverable,
+    archMatched,
+    lddOutput,
+  };
+}
+
+export async function ensureLlamaBinaryDependencies(
+  binaryPath: string,
+  deps: LlamaRuntimeDepsOptions = {}
+): Promise<{
+  ok: boolean;
+  installedPackages: string[];
+  versionOutput: string;
+  sharedLibs: BinarySharedLibCheckResult;
+}> {
+  const execFn = deps.execFn || defaultExecUtf8;
+  const platform = deps.platformFn ? deps.platformFn() : os.platform();
+  let sharedLibs = await verifyBinarySharedLibraries(binaryPath, deps);
+
+  // Fast path: if all shared libs resolve, verify --version runs cleanly without invoking APT
+  if (sharedLibs.ok) {
+    try {
+      const verRes = await execFn(binaryPath, ['--version'], { timeout: 3000 });
+      return {
+        ok: true,
+        installedPackages: [],
+        versionOutput: `${verRes.stdout || ''}${verRes.stderr || ''}`.trim(),
+        sharedLibs,
+      };
+    } catch (err) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      const errText = `${e.stderr || ''}\n${e.stdout || ''}\n${e.message || ''}`;
+      const loaderMissing = isMissingSharedLibraryError(errText);
+      if (loaderMissing.length === 0) {
+        throw err;
+      }
+      sharedLibs = {
+        ...sharedLibs,
+        ok: false,
+        missingLibraries: Array.from(new Set([...sharedLibs.missingLibraries, ...loaderMissing])),
+        requiredPackages: mapMissingLibsToAptPackages(
+          Array.from(new Set([...sharedLibs.missingLibraries, ...loaderMissing]))
+        ),
+        libgompDiscoverable: !loaderMissing.some((l) => l.startsWith('libgomp.so')),
+      };
+    }
+  }
+
+  if (platform !== 'linux') {
+    throw new Error(
+      `llama-server failed dependency verification on ${platform}: ${sharedLibs.missingLibraries.join(', ') || 'not executable'}`
+    );
+  }
+
+  const missingText = sharedLibs.missingLibraries.join(', ') || 'shared library';
+  const packagesNeeded =
+    sharedLibs.requiredPackages.length > 0 ? sharedLibs.requiredPackages : ['libgomp1'];
+
+  const osRelease = deps.readOsReleaseFn ? deps.readOsReleaseFn() : defaultReadOsRelease();
+  if (osRelease && !isDebianOrUbuntu(osRelease)) {
+    throw new Error(
+      `MISSING_SHARED_LIBRARY: llama-server is missing ${missingText} on a non-Debian/Ubuntu host. Install the official OpenMP/runtime package (${packagesNeeded.join(', ')}) for your distribution.`
+    );
+  }
+
+  const isRoot = deps.isRootFn ? deps.isRootFn() : typeof process.getuid === 'function' ? process.getuid() === 0 : false;
+  if (!isRoot) {
+    throw new Error(
+      `MISSING_SHARED_LIBRARY: llama-server is missing ${missingText} (required Debian package: ${packagesNeeded.join(', ')}), and the container is running without root APT privileges (UID ${typeof process.getuid === 'function' ? process.getuid() : 'non-root'}). Bake "${packagesNeeded.join(' ')}" into the Dockerfile before USER switches to non-root, or install as root: apt-get update && apt-get install -y --no-install-recommends ${packagesNeeded.join(' ')}.`
+    );
+  }
+
+  writeLog('WARN', 'Detected missing llama-server shared libraries; attempting serialized APT install', {
+    binaryPath,
+    missingLibraries: sharedLibs.missingLibraries,
+    packagesNeeded,
+  });
+
+  await installAptPackagesSerialized({
+    dependencyId: 'llama-server-runtime-libs',
+    packages: packagesNeeded,
+    minDiskMb: 128,
+    minFreeRamMb: 128,
+    deps: deps.packageManagerDeps,
+    verifyInstalledFn: async () => {
+      try {
+        await execFn('ldconfig', [], { timeout: 5000 });
+      } catch {
+        // ldconfig optional if dynamic linker already picks up /lib/x86_64-linux-gnu
+      }
+      const postLdd = await verifyBinarySharedLibraries(binaryPath, deps);
+      if (!postLdd.ok) {
+        return {
+          ok: false,
+          detail: `Shared libraries still missing after install: ${postLdd.missingLibraries.join(', ')}`,
+        };
+      }
+      const verCheck = await execFn(binaryPath, ['--version'], { timeout: 3000 });
+      return {
+        ok: true,
+        detail: `${verCheck.stdout || ''}${verCheck.stderr || ''}`.trim() || 'Shared libraries verified.',
+      };
+    },
+  });
+
+  const finalLibs = await verifyBinarySharedLibraries(binaryPath, deps);
+  if (!finalLibs.ok) {
+    throw new Error(
+      `MISSING_SHARED_LIBRARY: Unresolved shared libraries remain after installing ${packagesNeeded.join(', ')}: ${finalLibs.missingLibraries.join(', ')}`
+    );
+  }
+  const finalVer = await execFn(binaryPath, ['--version'], { timeout: 3000 });
+
+  writeLog('INFO', 'Installed and verified llama-server shared library dependencies', {
+    packagesNeeded,
+    version: `${finalVer.stdout || ''}`.trim(),
+  });
+
+  return {
+    ok: true,
+    installedPackages: packagesNeeded,
+    versionOutput: `${finalVer.stdout || ''}${finalVer.stderr || ''}`.trim(),
+    sharedLibs: finalLibs,
+  };
+}
+
 async function findOrInstallLlamaServerBinary(): Promise<string> {
   try {
     const { stdout } = await execFileAsync('which', ['llama-server'], { timeout: 2000 });
     const p = stdout.trim();
-    if (p && fs.existsSync(p)) return p;
-  } catch {
+    if (p && fs.existsSync(p)) {
+      await ensureLlamaBinaryDependencies(p);
+      return p;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('MISSING_SHARED_LIBRARY:')) {
+      throw err;
+    }
     // not on PATH
   }
 
@@ -445,10 +755,13 @@ async function findOrInstallLlamaServerBinary(): Promise<string> {
   for (const cand of candidatePaths) {
     if (fs.existsSync(cand)) {
       try {
-        await execFileAsync(cand, ['--version'], { timeout: 3000 });
+        await ensureLlamaBinaryDependencies(cand);
         return cand;
-      } catch {
-        // invalid binary, re-install
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('MISSING_SHARED_LIBRARY:')) {
+          throw err;
+        }
+        // Binary itself is corrupted or incompatible; allow fresh archive download below
       }
     }
   }
@@ -476,14 +789,14 @@ async function findOrInstallLlamaServerBinary(): Promise<string> {
     const bin = path.join(binDir, d.name, 'llama-server');
     if (fs.existsSync(bin)) {
       fs.chmodSync(bin, 0o755);
-      await execFileAsync(bin, ['--version'], { timeout: 3000 });
+      await ensureLlamaBinaryDependencies(bin);
       return bin;
     }
   }
   const direct = path.join(binDir, 'llama-server');
   if (fs.existsSync(direct)) {
     fs.chmodSync(direct, 0o755);
-    await execFileAsync(direct, ['--version'], { timeout: 3000 });
+    await ensureLlamaBinaryDependencies(direct);
     return direct;
   }
 
@@ -915,11 +1228,20 @@ async function runBootstrapFlow(): Promise<void> {
     activeEndpoint = await startManagedLlamaServer(chosenModel.filePath, hardware);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to start local llama-server.';
-    writeLog('ERROR', 'Local llama-server initialization failed', { error: msg });
+    const missingLibs = isMissingSharedLibraryError(msg);
+    const isSharedLibIssue =
+      msg.includes('MISSING_SHARED_LIBRARY:') || missingLibs.length > 0;
+    const remediation = isSharedLibIssue
+      ? `Install required system library (${mapMissingLibsToAptPackages(missingLibs).join(', ') || 'libgomp1'}) in the host OS or Dockerfile before starting llama-server, then click Retry Engine.`
+      : 'Verify llama-server binary compatibility and sufficient free RAM, then click Retry Engine.';
+    writeLog('ERROR', 'Local llama-server initialization failed', {
+      error: msg,
+      missingSharedLibraries: missingLibs,
+    });
     setStage('engine_offline', {
       engineOnline: false,
       errorMessage: msg,
-      remediation: 'Verify llama-server binary compatibility and sufficient free RAM, then click Retry Engine.',
+      remediation,
     });
     return;
   }

@@ -2,6 +2,14 @@
 # builds from it as it is, and you can change it like any other file.
 FROM oven/bun:1.4-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 \
+    libstdc++6 \
+    libssl3 \
+    ca-certificates \
+  && ldconfig \
+  && apt-get clean \
+  && rm -rf /var/lib/apt/lists/*
 RUN chown bun:bun /app
 USER bun
 COPY --chown=bun:bun . .
