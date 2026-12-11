@@ -9,7 +9,11 @@ import { getDb } from '../../backend/database/db.ts';
 import { detectHardware } from '../../backend/services/hardwareService.ts';
 import { enqueueBackgroundJob, type JobRecord } from '../../backend/services/jobService.ts';
 import { writeLog } from '../../backend/services/logger.ts';
-import { getMediaDependencyStatus, type MediaDependencyStatus } from '../../backend/services/mediaDependencyService.ts';
+import {
+  ensureMediaEngineReady,
+  getMediaDependencyStatus,
+  type MediaDependencyStatus,
+} from '../../backend/services/mediaDependencyService.ts';
 import { loadModelConfigFile } from '../../backend/services/modelManager.ts';
 import { generateImageLocally } from '../image-generation/index.ts';
 
@@ -337,6 +341,16 @@ export async function generateVideoLocally(
   }
 
   // Local MoonPro 1.0.1 Multi-Scene Diffusion Keyframe + FFmpeg Multi-Segment Stitching
+  await ensureMediaEngineReady({
+    requiresFfmpeg: true,
+    signal: hooks.signal,
+    onProgress: (dep) => {
+      if (!dep.ready) {
+        hooks.onProgress?.(Math.min(25, Math.max(5, Math.round(dep.progressPercent * 0.25))), dep.message);
+      }
+    },
+  });
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `moonpro-vid-${id.slice(0, 8)}-`));
   try {
     const keyframeCount = durationSeconds <= 15 ? 2 : durationSeconds <= 45 ? 3 : durationSeconds <= 120 ? 4 : 5;

@@ -23,11 +23,16 @@ import {
 } from '../backend/services/modelBootstrapService.ts';
 import {
   clearDependencyStateForTest,
+  detectPackageRuntimeEnvironment,
   getDependencyState,
   installAptPackagesSerialized,
   type DependencyLifecycleState,
   type LockHolderInfo,
 } from '../backend/services/packageManager.ts';
+import {
+  formatMediaDiagnosticsSummary,
+  inspectMediaEnvironment,
+} from '../backend/services/mediaDependencyService.ts';
 import {
   AI_VERSION_REGISTRY,
   getRegistryEntryWithPrompt,
@@ -906,6 +911,107 @@ test('[MOCKED] ensureLlamaBinaryDependencies skips APT when libgomp.so.1 resolve
     /MISSING_SHARED_LIBRARY:.*libgomp1/
   );
 });
+
+test('detectPackageRuntimeEnvironment reports host OS, arch, UID, APT privilege, and writable paths without secrets', () => {
+  const envInfo = detectPackageRuntimeEnvironment();
+  assert.ok(envInfo.osPlatform.length > 0);
+  assert.ok(envInfo.osArch.length > 0);
+  assert.ok(envInfo.osDistro.length > 0);
+  assert.ok(envInfo.currentUser.length > 0);
+  assert.equal(typeof envInfo.isRoot, 'boolean');
+  assert.equal(typeof envInfo.aptAvailable, 'boolean');
+  assert.equal(typeof envInfo.hasInstallPrivileges, 'boolean');
+  assert.ok(Array.isArray(envInfo.writablePaths));
+  assert.ok(envInfo.freeRamMb > 0);
+});
+
+test('[MOCKED] installAptPackagesSerialized refuses non-root execution immediately and ensures APT partial dirs when root', async () => {
+  clearDependencyStateForTest();
+  let aptInvokedAsNonRoot = false;
+  await assert.rejects(
+    () =>
+      installAptPackagesSerialized({
+        dependencyId: 'mock-nonroot-media',
+        packages: ['ffmpeg', 'python3-venv'],
+        deps: {
+          checkResourcesFn: () => ({ ok: true, diskAvailableMb: 50000, freeRamMb: 4096 }),
+          runtimeEnvFn: () => ({
+            osPlatform: 'linux',
+            osArch: 'x64',
+            osDistro: 'Debian GNU/Linux 12 (bookworm)',
+            currentUser: 'bun',
+            effectiveUid: 1000,
+            isRoot: false,
+            aptAvailable: true,
+            aptWritable: false,
+            hasInstallPrivileges: false,
+            writablePaths: ['/app', '/tmp'],
+            diskAvailableMb: 50000,
+            freeRamMb: 4096,
+            totalRamMb: 8192,
+          }),
+          execFn: async () => {
+            aptInvokedAsNonRoot = true;
+            return { stdout: '', stderr: '' };
+          },
+        },
+      }),
+    /PRIVILEGE_REQUIRED:.*non-root user "bun"/
+  );
+  assert.equal(aptInvokedAsNonRoot, false);
+  assert.equal(getDependencyState('mock-nonroot-media')?.state, 'failed');
+
+  let ensuredPartialDirs = false;
+  const cmds: string[] = [];
+  const rootRes = await installAptPackagesSerialized({
+    dependencyId: 'mock-root-media',
+    packages: ['ffmpeg'],
+    deps: {
+      checkResourcesFn: () => ({ ok: true, diskAvailableMb: 50000, freeRamMb: 4096 }),
+      runtimeEnvFn: () => ({
+        osPlatform: 'linux',
+        osArch: 'x64',
+        osDistro: 'Debian GNU/Linux 12 (bookworm)',
+        currentUser: 'root',
+        effectiveUid: 0,
+        isRoot: true,
+        aptAvailable: true,
+        aptWritable: true,
+        hasInstallPrivileges: true,
+        writablePaths: ['/app', '/tmp'],
+        diskAvailableMb: 50000,
+        freeRamMb: 4096,
+        totalRamMb: 8192,
+      }),
+      detectLockHolderFn: async () => null,
+      hasFreshAptListsFn: () => false,
+      ensureAptDirectoriesFn: () => {
+        ensuredPartialDirs = true;
+      },
+      execFn: async (file, args) => {
+        cmds.push(`${file} ${args.join(' ')}`);
+        return { stdout: '', stderr: '' };
+      },
+    },
+  });
+  assert.equal(rootRes.state, 'ready');
+  assert.equal(ensuredPartialDirs, true);
+  assert.ok(cmds.includes('apt-get update -qq'));
+});
+
+test('inspectMediaEnvironment & formatMediaDiagnosticsSummary collect real media runtime diagnostics accurately', async () => {
+  const diag = await inspectMediaEnvironment({ attemptedMethod: 'unit_test_probe' });
+  assert.equal(diag.attemptedMethod, 'unit_test_probe');
+  assert.equal(typeof diag.pythonAvailable, 'boolean');
+  assert.equal(typeof diag.ffmpegAvailable, 'boolean');
+  assert.equal(typeof diag.ffprobeAvailable, 'boolean');
+  assert.ok(Array.isArray(diag.missingDependency));
+  const summary = formatMediaDiagnosticsSummary(diag);
+  assert.ok(summary.includes('OS='));
+  assert.ok(summary.includes('User='));
+  assert.ok(summary.includes('Method=unit_test_probe'));
+});
+
 
 
 

@@ -378,6 +378,7 @@ export async function generateImageLocally(
 
   // Lazy auto-install local diffusers engine if not installed yet
   await ensureMediaEngineReady({
+    requiresFfmpeg: false,
     signal: hooks.signal,
     onProgress: (dep) => {
       if (!dep.ready) {

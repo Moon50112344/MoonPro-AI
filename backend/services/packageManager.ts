@@ -47,6 +47,22 @@ export interface ExecResult {
   stderr: string;
 }
 
+export interface RuntimeEnvironmentInfo {
+  osPlatform: string;
+  osArch: string;
+  osDistro: string;
+  currentUser: string;
+  effectiveUid: number | null;
+  isRoot: boolean;
+  aptAvailable: boolean;
+  aptWritable: boolean;
+  hasInstallPrivileges: boolean;
+  writablePaths: string[];
+  diskAvailableMb: number | null;
+  freeRamMb: number;
+  totalRamMb: number;
+}
+
 export interface PackageManagerDeps {
   execFn?: (
     file: string,
@@ -57,6 +73,8 @@ export interface PackageManagerDeps {
   checkResourcesFn?: (minDiskMb: number, minFreeRamMb: number) => ResourceCheckResult;
   sleepFn?: (ms: number) => Promise<void>;
   hasFreshAptListsFn?: (maxAgeMs: number) => boolean;
+  runtimeEnvFn?: () => RuntimeEnvironmentInfo;
+  ensureAptDirectoriesFn?: () => void;
 }
 
 export interface SerializedAptInstallOptions {
@@ -155,6 +173,92 @@ export function checkHostResources(minDiskMb = 256, minFreeRamMb = 256): Resourc
     };
   }
   return { ok: true, diskAvailableMb, freeRamMb };
+}
+
+function readOsDistroLabel(): string {
+  try {
+    const raw = fs.readFileSync('/etc/os-release', 'utf8');
+    const pretty = raw.match(/^PRETTY_NAME="?(.*?)"?$/m)?.[1];
+    if (pretty) return pretty;
+    const id = raw.match(/^ID="?(.*?)"?$/m)?.[1];
+    const ver = raw.match(/^VERSION_ID="?(.*?)"?$/m)?.[1];
+    return [id, ver].filter(Boolean).join(' ') || os.platform();
+  } catch {
+    return `${os.type()} ${os.release()}`;
+  }
+}
+
+function isPathWritable(targetPath: string): boolean {
+  try {
+    const checkTarget = fs.existsSync(targetPath) ? targetPath : path.dirname(targetPath);
+    fs.accessSync(checkTarget, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function detectPackageRuntimeEnvironment(): RuntimeEnvironmentInfo {
+  const osPlatform = os.platform();
+  const osArch = os.arch();
+  const osDistro = osPlatform === 'linux' ? readOsDistroLabel() : `${osPlatform} (${os.release()})`;
+  let currentUser = 'unknown';
+  try {
+    currentUser = os.userInfo().username || 'unknown';
+  } catch {
+    currentUser = process.env.USER || 'unknown';
+  }
+
+  const effectiveUid =
+    typeof process.geteuid === 'function'
+      ? process.geteuid()
+      : typeof process.getuid === 'function'
+        ? process.getuid()
+        : null;
+  const isRoot = effectiveUid === 0;
+
+  const aptBinaryExists =
+    osPlatform === 'linux' &&
+    (fs.existsSync('/usr/bin/apt-get') || fs.existsSync('/bin/apt-get')) &&
+    (fs.existsSync('/usr/bin/dpkg') || fs.existsSync('/bin/dpkg'));
+
+  const aptListsTarget = fs.existsSync('/var/lib/apt/lists') ? '/var/lib/apt/lists' : '/var/lib/apt';
+  const aptWritable =
+    aptBinaryExists && isPathWritable(aptListsTarget) && isPathWritable('/var/lib/dpkg');
+  const hasInstallPrivileges = aptBinaryExists && (isRoot || aptWritable);
+
+  const candidatePaths = Array.from(
+    new Set([PATHS.root, PATHS.aiDir, PATHS.modelsDir, os.tmpdir(), os.homedir()])
+  );
+  const writablePaths = candidatePaths.filter((p) => isPathWritable(p));
+
+  const res = checkHostResources(0, 0);
+  const totalRamMb = Math.round(os.totalmem() / (1024 * 1024));
+
+  return {
+    osPlatform,
+    osArch,
+    osDistro,
+    currentUser,
+    effectiveUid,
+    isRoot,
+    aptAvailable: aptBinaryExists,
+    aptWritable,
+    hasInstallPrivileges,
+    writablePaths,
+    diskAvailableMb: res.diskAvailableMb,
+    freeRamMb: res.freeRamMb,
+    totalRamMb,
+  };
+}
+
+export function defaultEnsureAptDirectories(): void {
+  const dirs = ['/var/lib/apt/lists/partial', '/var/cache/apt/archives/partial'];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+    }
+  }
 }
 
 export function hasFreshAptLists(maxAgeMs = 6 * 60 * 60 * 1000): boolean {
@@ -377,6 +481,31 @@ export async function installAptPackagesSerialized(
       throw new Error(msg);
     }
 
+    const runtimeEnv = options.deps?.runtimeEnvFn
+      ? options.deps.runtimeEnvFn()
+      : options.deps?.execFn
+        ? null
+        : detectPackageRuntimeEnvironment();
+
+    if (runtimeEnv && (!runtimeEnv.aptAvailable || !runtimeEnv.hasInstallPrivileges)) {
+      const uidPart = runtimeEnv.effectiveUid !== null ? `UID ${runtimeEnv.effectiveUid}` : 'unknown UID';
+      const detail = !runtimeEnv.aptAvailable
+        ? `APT package manager is unavailable on ${runtimeEnv.osDistro} (${runtimeEnv.osArch}).`
+        : `Insufficient APT privileges: process is running as non-root user "${runtimeEnv.currentUser}" (${uidPart}) without write access to /var/lib/apt/lists.`;
+      const msg = `PRIVILEGE_REQUIRED: ${detail} Cannot install [${options.packages.join(', ')}] via apt-get at runtime. Pre-install required packages in Dockerfile or container image as root.`;
+      setDependencyState(
+        options.dependencyId,
+        'failed',
+        {
+          progressPercent: 0,
+          message: 'System package installation requires root/image privileges',
+          errorMessage: msg,
+        },
+        options.onStateChange
+      );
+      throw new Error(msg);
+    }
+
     await waitForPackageLocksToClear({
       dependencyId: options.dependencyId,
       maxWaitMs: options.lockWaitTimeoutMs ?? 25_000,
@@ -391,6 +520,10 @@ export async function installAptPackagesSerialized(
     };
 
     try {
+      const ensureAptDirs =
+        options.deps?.ensureAptDirectoriesFn || (options.deps?.execFn ? () => {} : defaultEnsureAptDirectories);
+      ensureAptDirs();
+
       // Check dpkg audit inside serialized lock ONLY when no other process holds lock
       let auditOutput = '';
       try {

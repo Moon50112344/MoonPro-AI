@@ -1,11 +1,16 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { PATHS } from '../config/env.ts';
 import { detectHardware } from './hardwareService.ts';
 import { writeLog } from './logger.ts';
-import { installAptPackagesSerialized } from './packageManager.ts';
+import {
+  detectPackageRuntimeEnvironment,
+  installAptPackagesSerialized,
+  type RuntimeEnvironmentInfo,
+} from './packageManager.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -20,6 +25,31 @@ export type MediaDependencyStage =
   | 'hardware_insufficient'
   | 'failed';
 
+export interface MediaEnvironmentDiagnostics {
+  osPlatform: string;
+  osArch: string;
+  osDistro: string;
+  currentUser: string;
+  effectiveUid: number | null;
+  isRoot: boolean;
+  aptAvailable: boolean;
+  hasInstallPrivileges: boolean;
+  writablePaths: string[];
+  diskAvailableMb: number | null;
+  freeRamMb: number;
+  pythonAvailable: boolean;
+  pythonVersion: string | null;
+  pythonVenvSupported: boolean;
+  pythonEnsurepipAvailable: boolean;
+  ffmpegAvailable: boolean;
+  ffprobeAvailable: boolean;
+  venvReady: boolean;
+  modelReady: boolean;
+  missingDependency: string[];
+  attemptedMethod: string | null;
+  rawError: string | null;
+}
+
 export interface MediaDependencyStatus {
   id: 'moonpro_media_engine';
   stage: MediaDependencyStage;
@@ -30,6 +60,7 @@ export interface MediaDependencyStatus {
   modelRepo: string;
   modelDir: string;
   venvPython: string;
+  diagnostics: MediaEnvironmentDiagnostics | null;
   updatedAt: string;
 }
 
@@ -38,7 +69,7 @@ export const MEDIA_VENV_DIR = path.join(PATHS.aiDir, 'venv-media');
 export const MEDIA_VENV_PYTHON = path.join(MEDIA_VENV_DIR, 'bin', 'python');
 export const MEDIA_MODEL_DIR = path.join(PATHS.modelsDir, 'tiny-sd');
 const MEDIA_MARKER_PATH = path.join(MEDIA_VENV_DIR, '.moonpro_media_ready.json');
-const INSTALL_LOCK_PATH = '/tmp/moonpro-media-install.lock';
+const INSTALL_LOCK_PATH = path.join(os.tmpdir(), 'moonpro-media-install.lock');
 
 let activeInstallPromise: Promise<MediaDependencyStatus> | null = null;
 let currentStatus: MediaDependencyStatus = {
@@ -51,6 +82,7 @@ let currentStatus: MediaDependencyStatus = {
   modelRepo: MEDIA_MODEL_REPO,
   modelDir: MEDIA_MODEL_DIR,
   venvPython: MEDIA_VENV_PYTHON,
+  diagnostics: null,
   updatedAt: new Date().toISOString(),
 };
 
@@ -93,10 +125,121 @@ export async function isMediaVenvReady(): Promise<boolean> {
       ['-c', 'import torch, diffusers, transformers, safetensors, PIL, huggingface_hub'],
       { timeout: 15_000 }
     );
+    fs.writeFileSync(
+      MEDIA_MARKER_PATH,
+      JSON.stringify({ verified: true, modelRepo: MEDIA_MODEL_REPO, verifiedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
     return true;
   } catch {
     return false;
   }
+}
+
+async function checkBinaryExecutable(bin: string, versionArg = '--version'): Promise<boolean> {
+  try {
+    await execFileAsync(bin, [versionArg], { timeout: 4000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function inspectMediaEnvironment(options: {
+  attemptedMethod?: string | null;
+  rawError?: string | null;
+  runtimeEnvOverride?: RuntimeEnvironmentInfo;
+} = {}): Promise<MediaEnvironmentDiagnostics> {
+  const runtime = options.runtimeEnvOverride || detectPackageRuntimeEnvironment();
+
+  let pythonAvailable = false;
+  let pythonVersion: string | null = null;
+  let pythonVenvSupported = false;
+  let pythonEnsurepipAvailable = false;
+
+  try {
+    const pyRes = await execFileAsync('python3', ['--version'], { timeout: 4000 });
+    pythonAvailable = true;
+    pythonVersion = `${pyRes.stdout || ''}${pyRes.stderr || ''}`.trim() || 'python3';
+  } catch {
+    pythonAvailable = false;
+  }
+
+  if (pythonAvailable) {
+    try {
+      await execFileAsync('python3', ['-c', 'import venv'], { timeout: 4000 });
+      pythonVenvSupported = true;
+    } catch {
+      pythonVenvSupported = false;
+    }
+
+    try {
+      await execFileAsync('python3', ['-c', 'import ensurepip'], { timeout: 4000 });
+      pythonEnsurepipAvailable = true;
+    } catch {
+      pythonEnsurepipAvailable = false;
+    }
+  }
+
+  const [ffmpegAvailable, ffprobeAvailable, venvReady] = await Promise.all([
+    checkBinaryExecutable('ffmpeg', '-version'),
+    checkBinaryExecutable('ffprobe', '-version'),
+    isMediaVenvReady(),
+  ]);
+  const modelReady = isMediaModelInstalledOnDisk();
+
+  const missingDependency: string[] = [];
+  if (!pythonAvailable) missingDependency.push('python3');
+  if (pythonAvailable && !pythonVenvSupported) missingDependency.push('python3-venv');
+  if (!ffmpegAvailable) missingDependency.push('ffmpeg');
+  if (!ffprobeAvailable) missingDependency.push('ffprobe');
+  if (!venvReady) missingDependency.push('ai/venv-media (torch, diffusers, transformers, safetensors, pillow)');
+  if (!modelReady) missingDependency.push(`model:${MEDIA_MODEL_REPO}`);
+
+  return {
+    osPlatform: runtime.osPlatform,
+    osArch: runtime.osArch,
+    osDistro: runtime.osDistro,
+    currentUser: runtime.currentUser,
+    effectiveUid: runtime.effectiveUid,
+    isRoot: runtime.isRoot,
+    aptAvailable: runtime.aptAvailable,
+    hasInstallPrivileges: runtime.hasInstallPrivileges,
+    writablePaths: runtime.writablePaths,
+    diskAvailableMb: runtime.diskAvailableMb,
+    freeRamMb: runtime.freeRamMb,
+    pythonAvailable,
+    pythonVersion,
+    pythonVenvSupported,
+    pythonEnsurepipAvailable,
+    ffmpegAvailable,
+    ffprobeAvailable,
+    venvReady,
+    modelReady,
+    missingDependency,
+    attemptedMethod: options.attemptedMethod ?? null,
+    rawError: options.rawError ?? null,
+  };
+}
+
+export function formatMediaDiagnosticsSummary(diag: MediaEnvironmentDiagnostics): string {
+  const parts = [
+    `OS=${diag.osDistro} (${diag.osArch})`,
+    `User=${diag.currentUser} (UID ${diag.effectiveUid ?? '?'})`,
+    `Root=${diag.isRoot ? 'yes' : 'no'}`,
+    `APT=${diag.aptAvailable ? (diag.hasInstallPrivileges ? 'privileged' : 'no-privilege') : 'unavailable'}`,
+    `Disk=${diag.diskAvailableMb ?? '?'}MB`,
+    `FreeRAM=${diag.freeRamMb}MB`,
+    `Python=${diag.pythonAvailable ? diag.pythonVersion || 'yes' : 'missing'}`,
+    `FFmpeg=${diag.ffmpegAvailable ? 'yes' : 'missing'}`,
+  ];
+  if (diag.missingDependency.length > 0) {
+    parts.push(`Missing=[${diag.missingDependency.join(', ')}]`);
+  }
+  if (diag.attemptedMethod) {
+    parts.push(`Method=${diag.attemptedMethod}`);
+  }
+  return parts.join(' · ');
 }
 
 export async function getMediaDependencyStatus(): Promise<MediaDependencyStatus> {
@@ -107,23 +250,30 @@ export async function getMediaDependencyStatus(): Promise<MediaDependencyStatus>
   const venvReady = await isMediaVenvReady();
   const modelReady = isMediaModelInstalledOnDisk();
   if (venvReady && modelReady) {
+    const diag = await inspectMediaEnvironment({ attemptedMethod: 'cached_verification' });
     return setStatus({
       stage: 'ready',
       ready: true,
       progressPercent: 100,
       message: 'Local MoonPro 1.0.1 diffusion image & video runtime is installed and ready.',
       errorMessage: null,
+      diagnostics: diag,
     });
   }
 
   const hw = await detectHardware();
   if (hw.totalRamMb < 2048 || (hw.diskAvailableMb !== null && hw.diskAvailableMb < 2500)) {
+    const diag = await inspectMediaEnvironment({
+      attemptedMethod: 'hardware_check',
+      rawError: `Insufficient RAM (${hw.totalRamMb} MB) or free disk (${hw.diskAvailableMb ?? '?'} MB).`,
+    });
     return setStatus({
       stage: 'hardware_insufficient',
       ready: false,
       progressPercent: 0,
       message: 'Host hardware has insufficient RAM or free disk space for local media generation.',
       errorMessage: `Requires >= 2048 MB RAM and >= 2500 MB free disk (detected ${hw.totalRamMb} MB RAM, ${hw.diskAvailableMb ?? '?'} MB disk).`,
+      diagnostics: diag,
     });
   }
 
@@ -131,12 +281,14 @@ export async function getMediaDependencyStatus(): Promise<MediaDependencyStatus>
     return { ...currentStatus };
   }
 
+  const diag = await inspectMediaEnvironment({ attemptedMethod: 'status_probe' });
   return setStatus({
     stage: 'not_installed',
     ready: false,
     progressPercent: 0,
     message: 'Local diffusion engine ready to auto-install on first MoonPro 1.0.1 image/video request.',
     errorMessage: null,
+    diagnostics: diag,
   });
 }
 
@@ -230,12 +382,48 @@ function getDirectorySizeBytes(dir: string): number {
   return total;
 }
 
+async function hasWorkingPipInVenv(): Promise<boolean> {
+  if (!fs.existsSync(MEDIA_VENV_PYTHON)) return false;
+  try {
+    await execFileAsync(MEDIA_VENV_PYTHON, ['-m', 'pip', '--version'], { timeout: 8000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function bootstrapPipInVenvUserSpace(signal?: AbortSignal): Promise<void> {
+  const res = await fetch('https://bootstrap.pypa.io/get-pip.py', { signal });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch get-pip.py (HTTP ${res.status}).`);
+  }
+  const scriptText = await res.text();
+  if (!scriptText.includes('pip')) {
+    throw new Error('Downloaded get-pip.py payload did not match expected installer.');
+  }
+  const tmpScript = path.join(os.tmpdir(), `moonpro-get-pip-${process.pid}.py`);
+  fs.writeFileSync(tmpScript, scriptText, 'utf8');
+  try {
+    await runSpawnedCommand(MEDIA_VENV_PYTHON, [tmpScript, '--no-cache-dir'], {
+      signal,
+      timeoutMs: 180_000,
+    });
+  } finally {
+    fs.rmSync(tmpScript, { force: true });
+  }
+}
+
 export async function ensureMediaEngineReady(options: {
+  requiresFfmpeg?: boolean;
   signal?: AbortSignal;
   onProgress?: (status: MediaDependencyStatus) => void;
 } = {}): Promise<MediaDependencyStatus> {
+  const requiresFfmpeg = options.requiresFfmpeg ?? false;
   const existing = await getMediaDependencyStatus();
-  if (existing.ready) {
+  if (
+    existing.ready &&
+    (!requiresFfmpeg || (existing.diagnostics?.ffmpegAvailable && existing.diagnostics?.ffprobeAvailable))
+  ) {
     options.onProgress?.(existing);
     return existing;
   }
@@ -248,6 +436,7 @@ export async function ensureMediaEngineReady(options: {
   }
 
   const runInstall = async (): Promise<MediaDependencyStatus> => {
+    let attemptedMethod = 'runtime_check';
     const emit = (patch: Partial<MediaDependencyStatus>) => {
       const updated = setStatus(patch);
       options.onProgress?.(updated);
@@ -259,53 +448,58 @@ export async function ensureMediaEngineReady(options: {
       emit({
         stage: 'checking',
         progressPercent: 5,
-        message: 'Checking host compatibility and Python media dependencies...',
+        message: 'Detecting host OS, privileges, Python runtime, and media dependencies...',
         errorMessage: null,
       });
 
-      const hw = await detectHardware();
-      if (hw.totalRamMb < 2048 || (hw.diskAvailableMb !== null && hw.diskAvailableMb < 2500)) {
+      const envDiag = await inspectMediaEnvironment({ attemptedMethod });
+      if (envDiag.freeRamMb < 256 || (await detectHardware()).totalRamMb < 2048 || (envDiag.diskAvailableMb !== null && envDiag.diskAvailableMb < 2500)) {
+        const hwErr = `Requires >= 2048 MB total RAM and >= 2500 MB free disk (detected ${envDiag.freeRamMb} MB free RAM, ${envDiag.diskAvailableMb ?? '?'} MB free disk).`;
         emit({
           stage: 'hardware_insufficient',
           ready: false,
           progressPercent: 0,
           message: 'Host resources insufficient for local media generation.',
-          errorMessage: `Requires >= 2048 MB RAM and >= 2500 MB free disk.`,
+          errorMessage: hwErr,
+          diagnostics: { ...envDiag, rawError: hwErr },
         });
-        throw new Error('Insufficient RAM or disk space for local media generation.');
+        throw new Error(hwErr);
       }
 
-      // 1. Check python3-venv + pip + ffmpeg via serialized packageManager (never concurrent APT!)
-      let needAptPkgs: string[] = [];
-      try {
-        await execFileAsync('python3', ['-m', 'venv', '--help'], { timeout: 5000 });
-        // Check if python3-venv ensurepip works or dpkg has python3-venv & python3-pip
-        const { stdout } = await execFileAsync('dpkg-query', ['-W', '-f=${Status}\n', 'python3-venv', 'python3-pip'], {
-          timeout: 5000,
-        }).catch(() => ({ stdout: '' }));
-        if (!stdout.includes('install ok installed') || stdout.split('\n').filter((l) => l.includes('install ok installed')).length < 2) {
-          needAptPkgs.push('python3-venv', 'python3-pip');
+      // 1. Determine genuinely missing system packages AFTER checking existing tools cleanly
+      const missingSystemAptPkgs: string[] = [];
+      if (!envDiag.pythonAvailable) {
+        missingSystemAptPkgs.push('python3', 'python3-venv', 'python3-pip');
+      } else if (!envDiag.pythonVenvSupported && !fs.existsSync(MEDIA_VENV_PYTHON)) {
+        missingSystemAptPkgs.push('python3-venv');
+      }
+      if (requiresFfmpeg && (!envDiag.ffmpegAvailable || !envDiag.ffprobeAvailable)) {
+        missingSystemAptPkgs.push('ffmpeg');
+      }
+
+      if (missingSystemAptPkgs.length > 0) {
+        const uniquePkgs = Array.from(new Set(missingSystemAptPkgs));
+        attemptedMethod = envDiag.hasInstallPrivileges ? 'apt_serialized' : 'apt_blocked_non_root';
+
+        if (!envDiag.aptAvailable || !envDiag.hasInstallPrivileges) {
+          const reason = !envDiag.aptAvailable
+            ? `Missing system dependencies [${uniquePkgs.join(', ')}] and APT package manager is unavailable on ${envDiag.osDistro}.`
+            : `Missing system dependencies [${uniquePkgs.join(', ')}] and current user "${envDiag.currentUser}" (UID ${envDiag.effectiveUid ?? '?'}) lacks root/APT privileges. Bake [${uniquePkgs.join(', ')}] into Dockerfile or install as root.`;
+          throw new Error(`DEPENDENCY_PRIVILEGE_ERROR: ${reason}`);
         }
-      } catch {
-        needAptPkgs.push('python3-venv', 'python3-pip');
-      }
 
-      if (!hw.binaries.ffmpeg) {
-        needAptPkgs.push('ffmpeg');
-      }
-
-      needAptPkgs = Array.from(new Set(needAptPkgs));
-      if (needAptPkgs.length > 0) {
         emit({
           stage: 'waiting_for_package_manager',
           progressPercent: 10,
-          message: `Installing system Python environment packages (${needAptPkgs.join(', ')})...`,
+          message: `Installing missing system dependencies (${uniquePkgs.join(', ')})...`,
+          diagnostics: envDiag,
         });
+
         await installAptPackagesSerialized({
           dependencyId: 'moonpro-media-apt',
-          packages: needAptPkgs,
+          packages: uniquePkgs,
           minDiskMb: 2500,
-          minFreeRamMb: 512,
+          minFreeRamMb: 256,
           onStateChange: (rec) => {
             if (rec.state === 'waiting_for_package_manager') {
               emit({
@@ -324,27 +518,56 @@ export async function ensureMediaEngineReady(options: {
         });
       }
 
-      // 2. Create isolated virtual environment ai/venv-media
+      // 2. Create or repair user-space virtual environment ai/venv-media cleanly
+      // Works even as non-root user (bun) inside writable ai/ directory!
       if (!fs.existsSync(MEDIA_VENV_PYTHON)) {
+        attemptedMethod = 'user_space_venv';
         emit({
           stage: 'installing_runtime',
           progressPercent: 20,
-          message: 'Creating isolated Python media runtime...',
+          message: 'Initializing isolated Python media virtual environment (ai/venv-media)...',
+          diagnostics: envDiag,
         });
+
         fs.mkdirSync(path.dirname(MEDIA_VENV_DIR), { recursive: true });
-        await runSpawnedCommand('python3', ['-m', 'venv', MEDIA_VENV_DIR], {
-          signal: options.signal,
-          timeoutMs: 120_000,
+        // Remove partial stale bin/pyvenv.cfg if python binary itself is missing
+        if (fs.existsSync(MEDIA_VENV_DIR)) {
+          fs.rmSync(path.join(MEDIA_VENV_DIR, 'pyvenv.cfg'), { force: true });
+          fs.rmSync(path.join(MEDIA_VENV_DIR, 'bin'), { recursive: true, force: true });
+        }
+
+        if (envDiag.pythonEnsurepipAvailable) {
+          await runSpawnedCommand('python3', ['-m', 'venv', MEDIA_VENV_DIR], {
+            signal: options.signal,
+            timeoutMs: 120_000,
+          });
+        } else {
+          // Debian slim without python3-venv ensurepip still supports `python3 -m venv --without-pip` cleanly in user space!
+          await runSpawnedCommand('python3', ['-m', 'venv', '--without-pip', MEDIA_VENV_DIR], {
+            signal: options.signal,
+            timeoutMs: 120_000,
+          });
+        }
+      }
+
+      if (!(await hasWorkingPipInVenv())) {
+        attemptedMethod = 'user_space_get_pip';
+        emit({
+          stage: 'installing_runtime',
+          progressPercent: 23,
+          message: 'Bootstrapping pip inside user-space ai/venv-media...',
         });
+        await bootstrapPipInVenvUserSpace(options.signal);
       }
 
       // 3. Install CPU PyTorch + Diffusers + HuggingFace Hub (idempotent, verified import check)
       const importsOk = await isMediaVenvReady();
       if (!importsOk) {
+        attemptedMethod = 'pip_install_cpu_diffusion';
         emit({
           stage: 'installing_runtime',
-          progressPercent: 25,
-          message: 'Installing CPU PyTorch runtime for local image & video generation...',
+          progressPercent: 28,
+          message: 'Updating pip inside isolated ai/venv-media...',
         });
         await runSpawnedCommand(
           MEDIA_VENV_PYTHON,
@@ -354,8 +577,8 @@ export async function ensureMediaEngineReady(options: {
 
         emit({
           stage: 'installing_runtime',
-          progressPercent: 35,
-          message: 'Installing PyTorch (CPU) inference libraries...',
+          progressPercent: 38,
+          message: 'Installing PyTorch (CPU) inference runtime...',
         });
         await runSpawnedCommand(
           MEDIA_VENV_PYTHON,
@@ -377,7 +600,7 @@ export async function ensureMediaEngineReady(options: {
 
         emit({
           stage: 'installing_runtime',
-          progressPercent: 50,
+          progressPercent: 52,
           message: 'Installing Diffusers, Transformers, Safetensors & Pillow...',
         });
         await runSpawnedCommand(
@@ -404,17 +627,18 @@ export async function ensureMediaEngineReady(options: {
 
       // 4. Resumable download of compact CPU diffusion model (segmind/tiny-sd ~1.01 GB)
       if (!isMediaModelInstalledOnDisk()) {
+        attemptedMethod = 'huggingface_snapshot_download';
         fs.mkdirSync(MEDIA_MODEL_DIR, { recursive: true });
         emit({
           stage: 'downloading_model',
-          progressPercent: 60,
+          progressPercent: 62,
           message: `Downloading local diffusion model (${MEDIA_MODEL_REPO}) with resume support...`,
         });
 
         const expectedApproxBytes = 1020 * 1024 * 1024;
         const progressPoller = setInterval(() => {
           const downloaded = getDirectorySizeBytes(MEDIA_MODEL_DIR);
-          const pct = Math.min(94, 60 + Math.round((downloaded / expectedApproxBytes) * 34));
+          const pct = Math.min(94, 62 + Math.round((downloaded / expectedApproxBytes) * 32));
           emit({
             stage: 'downloading_model',
             progressPercent: pct,
@@ -438,6 +662,7 @@ export async function ensureMediaEngineReady(options: {
       }
 
       // 5. Verify runtime imports + model integrity
+      attemptedMethod = 'runtime_verification';
       emit({
         stage: 'verifying',
         progressPercent: 96,
@@ -445,8 +670,8 @@ export async function ensureMediaEngineReady(options: {
       });
       await execFileAsync(
         MEDIA_VENV_PYTHON,
-        ['-c', 'import torch, diffusers, transformers, safetensors, PIL; print("ok")'],
-        { timeout: 20_000 }
+        ['-c', 'import torch, diffusers, transformers, safetensors, PIL, huggingface_hub; print("ok")'],
+        { timeout: 25_000 }
       );
       if (!isMediaModelInstalledOnDisk()) {
         throw new Error('Model weight verification failed: required weights missing after download.');
@@ -458,9 +683,12 @@ export async function ensureMediaEngineReady(options: {
         'utf8'
       );
 
-      writeLog('INFO', 'MoonPro 1.0.1 lazy media engine installed & verified', {
+      const finalDiag = await inspectMediaEnvironment({ attemptedMethod: 'verified_complete' });
+      writeLog('INFO', 'MoonPro 1.0.1 local media engine installed & verified', {
         modelDir: MEDIA_MODEL_DIR,
         venvPython: MEDIA_VENV_PYTHON,
+        os: finalDiag.osDistro,
+        user: finalDiag.currentUser,
       });
 
       return emit({
@@ -469,18 +697,26 @@ export async function ensureMediaEngineReady(options: {
         progressPercent: 100,
         message: 'Local MoonPro 1.0.1 diffusion image & video runtime is ready.',
         errorMessage: null,
+        diagnostics: finalDiag,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Media dependency installation failed.';
+      const rawErr = err instanceof Error ? err.message : 'Media dependency installation failed.';
+      const failDiag = await inspectMediaEnvironment({ attemptedMethod, rawError: rawErr }).catch(() => null);
+      const summaryLine = failDiag ? ` [${formatMediaDiagnosticsSummary(failDiag)}]` : '';
+      const fullMessage = `${rawErr}${summaryLine}`;
       emit({
         stage: 'failed',
         ready: false,
         progressPercent: 0,
-        message: `Local media setup interrupted: ${msg}`,
-        errorMessage: msg,
+        message: `Local media setup failed: ${rawErr}`,
+        errorMessage: fullMessage,
+        diagnostics: failDiag,
       });
-      writeLog('WARN', 'MoonPro media dependency installation failed', { error: msg });
-      throw err;
+      writeLog('WARN', 'MoonPro media dependency installation failed', {
+        error: rawErr,
+        diagnostics: failDiag,
+      });
+      throw new Error(fullMessage);
     } finally {
       fs.rmSync(INSTALL_LOCK_PATH, { force: true });
       activeInstallPromise = null;

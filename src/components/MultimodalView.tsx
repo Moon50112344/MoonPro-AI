@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Film, Globe, Image as ImageIcon, Mic, Search, Video, Volume2 } from 'lucide-react';
-import type { ActiveMediaJobInfo, CapabilitySnapshot, GeneratedAssetRecord, UploadedFileRecord } from '../types/moonpro';
+import type {
+  ActiveMediaJobInfo,
+  CapabilitySnapshot,
+  GeneratedAssetRecord,
+  MediaDependencyStatus,
+  UploadedFileRecord,
+} from '../types/moonpro';
 import { apiRequest, ApiError } from '../utils/api';
 import { AuthenticatedMediaAsset, InlineMediaJobCard } from './AuthenticatedMediaAsset';
 
@@ -57,15 +63,22 @@ export const MultimodalView: React.FC<MultimodalViewProps> = ({ snapshot }) => {
   } | null>(null);
 
   const [generatedMedia, setGeneratedMedia] = useState<GeneratedAssetRecord[]>([]);
+  const [mediaDepStatus, setMediaDepStatus] = useState<MediaDependencyStatus | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadFiles = async () => {
-    const [fRes, aRes] = await Promise.all([
+    const [fRes, aRes, mRes] = await Promise.all([
       apiRequest<{ files: UploadedFileRecord[] }>('/api/files'),
       apiRequest<{ assets: GeneratedAssetRecord[] }>('/api/multimodal/assets').catch(() => ({ assets: [] })),
+      apiRequest<{ dependencyStatus?: MediaDependencyStatus }>('/api/multimodal/capabilities').catch(() => ({
+        dependencyStatus: undefined,
+      })),
     ]);
     setFiles(fRes.files);
     setGeneratedMedia(aRes.assets);
+    if (mRes.dependencyStatus) {
+      setMediaDepStatus(mRes.dependencyStatus);
+    }
   };
 
   useEffect(() => {
@@ -407,6 +420,26 @@ export const MultimodalView: React.FC<MultimodalViewProps> = ({ snapshot }) => {
                 </span>
               </div>
               <p className="text-xs text-slate-400">{imgGenCap?.reason}</p>
+              {mediaDepStatus?.stage === 'failed' && mediaDepStatus.diagnostics && (
+                <div
+                  role="status"
+                  data-testid="media-diagnostics-panel"
+                  className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 space-y-1"
+                >
+                  <div className="font-semibold text-amber-100">
+                    Media Environment Diagnostics ({mediaDepStatus.diagnostics.osDistro} · {mediaDepStatus.diagnostics.osArch})
+                  </div>
+                  <div className="font-mono text-[10px] text-amber-200/90 break-words">
+                    User: {mediaDepStatus.diagnostics.currentUser} (UID {mediaDepStatus.diagnostics.effectiveUid ?? '?'}) · APT:{' '}
+                    {mediaDepStatus.diagnostics.aptAvailable
+                      ? mediaDepStatus.diagnostics.hasInstallPrivileges
+                        ? 'privileged'
+                        : 'no-privilege'
+                      : 'unavailable'}{' '}
+                    · Missing: {mediaDepStatus.diagnostics.missingDependency.join(', ') || 'none'}
+                  </div>
+                </div>
+              )}
               <div className="flex gap-2">
                 <input
                   type="text"

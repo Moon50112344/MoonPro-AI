@@ -7,6 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libstdc++6 \
     libssl3 \
     ca-certificates \
+    ffmpeg \
+    python3 \
+    python3-venv \
+    python3-pip \
   && ldconfig \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/*

@@ -514,34 +514,42 @@ export const LandingPage: React.FC<LandingPageProps> = ({ user, snapshot, onStar
                 </p>
               </div>
 
-              <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
                 {versions.map((ver) => {
                   const isAvailable = ver.status === 'available';
                   return (
                     <div
                       key={ver.versionId}
-                      className={`rounded-xl border p-6 flex flex-col justify-between mp-card-hover ${
+                      data-testid={`landing-edition-card-${ver.versionId}`}
+                      className={`rounded-xl border p-6 flex flex-col justify-between h-full mp-card-hover ${
                         isAvailable
                           ? 'border-[#3b82f6]/60 bg-[#111827]'
                           : 'border-slate-800 bg-[#0e1526]'
                       }`}
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-3">
-                          <h3 className="font-display text-xl font-bold text-white">{ver.displayName}</h3>
+                      <div className="flex flex-col">
+                        <div className="mb-3">
                           <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 ${
+                            data-testid={`landing-edition-badge-${ver.versionId}`}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
                               isAvailable
                                 ? 'bg-[#3b82f6]/15 text-[#60a5fa] border border-[#3b82f6]/30'
                                 : 'bg-slate-800/90 text-slate-300 border border-slate-700'
                             }`}
                           >
-                            {!isAvailable && <Lock className="w-3 h-3" aria-hidden="true" />}
-                            {ver.badgeLabel}
+                            {!isAvailable && <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                            <span>{ver.badgeLabel}</span>
                           </span>
                         </div>
 
-                        <p className="mt-4 text-sm text-slate-300 leading-relaxed">{ver.description}</p>
+                        <h3
+                          data-testid={`landing-edition-title-${ver.versionId}`}
+                          className="font-display text-xl font-bold text-white whitespace-nowrap"
+                        >
+                          {ver.displayName}
+                        </h3>
+
+                        <p className="mt-3 text-sm text-slate-300 leading-relaxed">{ver.description}</p>
                       </div>
 
                       <div className="mt-6 pt-4 border-t border-slate-800/80">

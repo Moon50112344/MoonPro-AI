@@ -364,3 +364,42 @@ export interface ApiKeyQuota {
   max: number;
   remaining: number;
 }
+
+export interface MediaEnvironmentDiagnostics {
+  osPlatform: string;
+  osArch: string;
+  osDistro: string;
+  currentUser: string;
+  effectiveUid: number | null;
+  isRoot: boolean;
+  aptAvailable: boolean;
+  hasInstallPrivileges: boolean;
+  writablePaths: string[];
+  diskAvailableMb: number | null;
+  freeRamMb: number;
+  pythonAvailable: boolean;
+  pythonVersion: string | null;
+  pythonVenvSupported: boolean;
+  pythonEnsurepipAvailable: boolean;
+  ffmpegAvailable: boolean;
+  ffprobeAvailable: boolean;
+  venvReady: boolean;
+  modelReady: boolean;
+  missingDependency: string[];
+  attemptedMethod: string | null;
+  rawError: string | null;
+}
+
+export interface MediaDependencyStatus {
+  id: 'moonpro_media_engine';
+  stage: string;
+  ready: boolean;
+  progressPercent: number;
+  message: string;
+  errorMessage: string | null;
+  modelRepo: string;
+  modelDir: string;
+  venvPython: string;
+  diagnostics: MediaEnvironmentDiagnostics | null;
+  updatedAt: string;
+}

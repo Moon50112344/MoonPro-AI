@@ -137,7 +137,7 @@ export const VersionSelector: React.FC<VersionSelectorProps> = ({
           id={panelId}
           role="listbox"
           aria-label="Choose MoonPro Edition"
-          className="fixed inset-x-3 bottom-3 z-50 sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-full sm:mt-2 sm:w-[340px] rounded-2xl border border-slate-700/90 bg-[#0d1424] shadow-2xl shadow-black/70 overflow-hidden mp-panel-enter"
+          className="fixed inset-x-3 bottom-3 z-50 sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-full sm:mt-2 sm:w-[360px] rounded-2xl border border-slate-700/90 bg-[#0d1424] shadow-2xl shadow-black/70 overflow-hidden mp-panel-enter"
         >
           {/* Header with MoonStudio Branding */}
           <div className="px-4 py-3 border-b border-slate-800/90 bg-[#090e1a] flex items-center justify-between gap-3">
@@ -181,21 +181,26 @@ export const VersionSelector: React.FC<VersionSelectorProps> = ({
                   aria-disabled={!isAvailable}
                   data-version-id={item.versionId}
                   onClick={() => handleCardClick(item)}
-                  className={`w-full text-left rounded-xl p-3 border transition-all ${
+                  className={`w-full text-left rounded-xl p-3.5 border transition-all ${
                     isSelected
                       ? 'bg-[#13203b] border-[#3b82f6]/75 shadow-sm'
                       : isAvailable
                         ? 'bg-[#111827] border-slate-800 hover:border-slate-600'
-                        : 'bg-[#0b1120]/80 border-slate-800/70 opacity-75 cursor-not-allowed hover:border-amber-500/30'
+                        : 'bg-[#0b1120]/80 border-slate-800/70 opacity-80 cursor-not-allowed hover:border-amber-500/30'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-display text-sm font-bold text-white">
-                        {item.displayName === 'MoonPro' ? <MoonProWordmark /> : item.displayName}
-                      </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      data-testid={`selector-edition-title-${item.versionId}`}
+                      className="font-display text-sm font-bold text-white whitespace-nowrap shrink-0"
+                    >
+                      {item.displayName === 'MoonPro' ? <MoonProWordmark /> : item.displayName}
+                    </span>
+
+                    <div className="flex items-center gap-2 shrink-0">
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium ${
+                        data-testid={`selector-edition-badge-${item.versionId}`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium whitespace-nowrap ${
                           isAvailable
                             ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
                             : 'bg-amber-500/10 border border-amber-500/25 text-amber-300'
@@ -204,18 +209,16 @@ export const VersionSelector: React.FC<VersionSelectorProps> = ({
                         {!isAvailable && <Lock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />}
                         <span>{item.badgeLabel}</span>
                       </span>
-                    </div>
 
-                    {isSelected ? (
-                      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#3b82f6] text-white shrink-0">
-                        <Check className="w-3 h-3" aria-hidden="true" />
-                      </span>
-                    ) : !isAvailable ? (
-                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-                    ) : null}
+                      {isSelected && (
+                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#3b82f6] text-white shrink-0">
+                          <Check className="w-3 h-3" aria-hidden="true" />
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">{item.description}</p>
+                  <p className="mt-2 text-xs text-slate-300 leading-relaxed">{item.description}</p>
                 </button>
               );
             })}
